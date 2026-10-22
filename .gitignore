@@ -1,0 +1,21 @@
+# environments and build products
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+/build/
+/dist/
+
+# run outputs (root-anchored: src/ale_amend/{results,signals,models} are code)
+/runs/
+/signals/
+/results/
+/regrade/
+/models/
+/outputs/
+/multirun/
+.hydra_runs/
+
+# local-only release-check terms
+tools/release_terms.local
