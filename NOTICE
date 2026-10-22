@@ -1,0 +1,9 @@
+ale-amend
+Copyright 2026 Anonymous Authors
+
+This project distributes patches (unified diffs) against Agents' Last Exam
+(https://github.com/rdi-berkeley/agents-last-exam), Copyright 2026 UC Berkeley RDI
+and RDI Foundation, licensed under the Apache License 2.0. The upstream code is not
+included; it is fetched at a pinned commit as a git submodule (or by
+`ale-amend setup`). Upstream benchmark data is licensed separately (CC BY 4.0, see
+upstream LICENSE-DATA) and is not redistributed here.
