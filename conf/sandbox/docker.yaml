@@ -1,0 +1,21 @@
+# Upstream Docker provider with the v1.1 image (the default for 71 of the 79 scope tasks).
+_target_: ale_amend.sandbox.Sandbox
+name: docker
+provider: docker
+snapshot: cpu-free-ubuntu
+image: ale-ubuntu22-docker-v1-1
+image_ref: agentslastexam/ale-ubuntu22-docker:v1.1@sha256:0b223c5042bedfa78f37f17881f6b410aa3d745310b667e5dff62637363c5085
+output_path: local        # outputs are copied back to the run directory, as in the recorded runs
+options:
+  shm_size: 2g
+  resolution: [1024, 768]
+# Upstream's Docker profile excludes these; run them with sandbox=qemu.
+excludes_tasks:
+  - business_finance/bpmn_category_governance_restructuring_l3
+  - business_finance/bpmn_supply_disruption_l3
+  - computing_math/k8s_migration_1
+  - engineering/cailian_road_highway_alignment_2
+  - engineering/gcode
+  - engineering/inner_support_elevation_optimization
+  - engineering/openroad_sky130_ibex_pnr_signoff
+  - psychology_neuro/scene2_resample

@@ -1,0 +1,33 @@
+# Primary config for `ale-amend run`. Every run is one (arm, model, seed) Hydra job;
+# `task=all` runs every task of `task_set` inside the job.
+#
+#   ale-amend run arm=U task=health_medicine/nhanes_confounder_sensitivity_analysis dry_run=true
+#   ale-amend run -m +experiment=main_study model=gemma4_31b
+defaults:
+  - arm: U
+  - model: qwen3_8_27b_fp8
+  - harness: ale_claw
+  - sandbox: docker
+  - task_set: scope79
+  - data: hf_pinned
+  - _self_
+
+study: adhoc            # top-level directory under paths.runs
+task: ???               # domain/task, a comma-separated list, or "all" (every task in task_set)
+seed: 1
+wall_time_s: 7200       # upstream wall clock per unit; CL time checks read the same value
+dry_run: false          # print the plan and every rendered file; build and run nothing
+skip_completed: true    # re-launching a study skips runs that already wrote receipt.json
+experiment_overrides: {}   # extra keys for the upstream experiment yaml
+
+paths:
+  runs: ${oc.env:ALE_AMEND_RUNS,runs}
+
+hydra:
+  run:
+    dir: ${paths.runs}/${study}/${arm.variant}/${model.name}/s${seed}
+  sweep:
+    dir: ${paths.runs}/${study}
+    subdir: ${arm.variant}/${model.name}/s${seed}
+  job:
+    chdir: false
