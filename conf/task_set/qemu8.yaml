@@ -1,0 +1,21 @@
+# Scope tasks upstream's Docker profile excludes (nested containers, systemd, Apptainer); run them on QEMU/KVM.
+# Fields per task: number, short name, ALE v1.1 tracks (NT near-term, FS full-spectrum, LE last-exam).
+name: qemu8
+tasks:
+  - business_finance/bpmn_category_governance_restructuring_l3   # #19 BPMN governance [LE]
+  - business_finance/bpmn_supply_disruption_l3   # #36 Flowable BPMN Supply [NT]
+  - computing_math/k8s_migration_1   # #58 Docker Compose Kubernetes [NT]
+  - engineering/cailian_road_highway_alignment_2   # #75 Cailian Road Highway [FS]
+  - engineering/gcode   # #77 gcode [LE]
+  - engineering/inner_support_elevation_optimization   # #80 Inner Support Elevation [LE]
+  - engineering/openroad_sky130_ibex_pnr_signoff   # #83 OpenROAD SKY130 Ibex [LE]
+  - psychology_neuro/scene2_resample   # #141 Scene2 Resample [FS]
+numbers:
+  business_finance/bpmn_category_governance_restructuring_l3: 19
+  business_finance/bpmn_supply_disruption_l3: 36
+  computing_math/k8s_migration_1: 58
+  engineering/cailian_road_highway_alignment_2: 75
+  engineering/gcode: 77
+  engineering/inner_support_elevation_optimization: 80
+  engineering/openroad_sky130_ibex_pnr_signoff: 83
+  psychology_neuro/scene2_resample: 141
