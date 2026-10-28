@@ -1,0 +1,25 @@
+# Qwen3.8-27B (FP8) served by vLLM: the primary model of the study.
+# Serve arguments are the recorded ones; the P12 proxy sits on proxy_port.
+# Per-slot override: model.port=18201 model.proxy_port=18203 (pattern 18<slot>01 / 18<slot>03).
+_target_: ale_amend.models.vllm.VLLMEndpoint
+name: qwen3_8_27b_fp8
+model_id: openai/Qwen3.8-27B
+served_name: Qwen3.8-27B
+port: 18101
+proxy_port: 18103
+checkpoint:
+  source: huggingface
+  repo_id: null            # the download receipt kept the commit but not the repo id; weights pinned by the manifest
+  revision: 017b9c7af6b5689d5dd426a76e0bc077eb5ca20a
+  quantization: fp8
+  manifest: conf/model/manifests/qwen3_8_27b_fp8.sha256   # sha256 of all 66 weight shards
+serve_env:
+  VLLM_USE_DEEP_GEMM: "0"
+serve_args: [--max-model-len, "131072", --kv-cache-dtype, fp8, --enable-prefix-caching,
+             --max-num-seqs, "16", --seed, "1", --enable-auto-tool-choice,
+             --tool-call-parser, qwen3_xml, --enable-prompt-tokens-details, --reasoning-parser, qwen3]
+agent_config:              # as in the recorded agent yamls (all slots and seeds)
+  thinking_level: high
+  gui_thinking_level: high
+  vision_thinking_level: high
+adapters: []
