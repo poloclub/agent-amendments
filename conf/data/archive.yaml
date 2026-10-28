@@ -1,0 +1,6 @@
+# The official v1.1 data archive (sha256-checked), already extracted under `root`.
+_target_: ale_amend.data.TaskData
+source: archive
+root: ${oc.env:ALE_TASK_DATA,/var/tmp/ale-task-data-v1.1}
+archive: agents-last-exam/agents-last-exam-data-archive@46225f1caa4f43c275cc06a5da47d886f64feb6c
+archive_sha256: a7fd6eafbffcebf393580c45ce7afa4908dcd1e2ceaabcebbc867e28c7cea0a2

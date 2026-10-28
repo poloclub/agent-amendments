@@ -1,0 +1,10 @@
+# Public inputs and private references from the pinned v1.1 Hugging Face repos,
+# hard-linked per task into `root` (`ale-amend data fetch`, then staged per run).
+_target_: ale_amend.data.TaskData
+source: hf
+root: ${oc.env:ALE_TASK_DATA,/var/tmp/ale-task-data-v1.1-local}
+snapshot_dir: ${oc.env:ALE_TASK_SNAPSHOT,/var/tmp/ale-v1.1-hf}
+public_repo: agents-last-exam/agents-last-exam-data
+public_revision: e9a2674a62f7d8069f136e642c10e8d8e9979dbf
+reference_repo: agents-last-exam/agents-last-exam-reference
+reference_revision: e6a990308d79da249d596871c2cc9a40396e4e22

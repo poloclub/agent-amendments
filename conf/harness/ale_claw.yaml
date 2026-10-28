@@ -1,0 +1,9 @@
+# ALE-Claw (upstream ale_run/agents/ale_claw), with the settings shared by every reported run.
+# Model-specific keys (thinking levels, sampling) come from conf/model/<name>.yaml.
+_target_: ale_amend.harness.Harness
+name: ale_claw
+executor: local
+seed_route: extra_generation_kwargs   # per-request seed for locally served models
+config:
+  max_turns: null                     # upstream's 100-step default would end long tasks early
+  disabled_tools: [web_search, web_fetch]

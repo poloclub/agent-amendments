@@ -1,0 +1,147 @@
+# Scope tasks inside upstream's Docker support profile (71).
+# Fields per task: number, short name, ALE v1.1 tracks (NT near-term, FS full-spectrum, LE last-exam).
+name: docker71
+tasks:
+  - business_finance/legal_ma_consistency_audit_01   # #1 M&A audit [FS+LE]
+  - legal/legal_dr_fees_01   # #3 DR fees [FS]
+  - business_finance/american_option_pricing_ls   # #7 American options [FS]
+  - life_sciences/cell_translocation_analysis   # #8 Cell translocation [FS]
+  - health_medicine/nsclc_radiomics_cox_signature_v1   # #12 NSCLC radiomics [LE]
+  - life_sciences/idp_ensemble_scoring   # #16 IDP ensemble [LE]
+  - health_medicine/causal_ihdp_ite_estimation_6a_v1   # #17 IHDP causal [NT]
+  - life_sciences/yeast_colony_detection   # #18 Yeast colonies [FS]
+  - business_finance/sse_northbound_programmatic_trading_01   # #20 SSE northbound [NT]
+  - computing_math/cp_test_gen_1   # #21 CP test generator [NT]
+  - computing_math/recsys_cold_start_instance_1   # #22 Recsys cold start [NT]
+  - engineering/mpc_control_building_v1   # #23 MPC building [FS]
+  - physical_sciences/computational_materials_science   # #24 Silicon DFT [LE]
+  - physical_sciences/hst_acs_wfc_visit_reduction   # #25 HST reduction [FS]
+  - psychology_neuro/celegans_neuron_tracking   # #26 C. elegans tracking [FS]
+  - health_medicine/nhanes_confounder_sensitivity_analysis   # #28 NHANES [NT]
+  - transport_safety/abm_hangzhou_metro   # #30 Hangzhou metro [FS]
+  - business_finance/basel_operational_risk_bia_cn   # #35 Basel Operational Risk [FS]
+  - business_finance/digital_marketing_audience_segmentation_1   # #37 Digital Marketing Audience [FS]
+  - business_finance/ff5_public_reconstruction   # #39 FF5 Public Reconstruction [LE]
+  - business_finance/internal_employee_agent_instance_1   # #41 Internal Employee Agent [FS]
+  - business_finance/llm_ecosystem_privacy_audit_realdata_1   # #42 GPT Actions Privacy [FS]
+  - business_finance/sec_10k_financial_parsing   # #47 SEC 10-K Financial [LE]
+  - computing_math/cfr_game_theory_equilibrium   # #50 CFR Game Theory [FS+LE]
+  - computing_math/clustered_cyclic_code_circuit_level_simulation   # #51 Clustered-Cyclic Code Circuit [FS]
+  - computing_math/cost_optimization_1   # #52 AWS Cost Optimization [FS]
+  - computing_math/data_pipeline_etl_instance_1   # #53 Retail ETL Warehouse [FS]
+  - computing_math/dit_pipeline_cfg_alignment_fid_256_001   # #54 Repair Standalone DiT [FS]
+  - computing_math/go_game_reconstruction_1   # #56 Go Game Reconstruction [FS]
+  - computing_math/k8s_payment_api_root_cause_analysis   # #59 Kubernetes Payment API [NT]
+  - computing_math/mp_checkpoint_consolidation_v2   # #60 Checkpoint Consolidation V2 [NT]
+  - computing_math/paper_reproduction_instance_1   # #62 LCA-on-the-Line Table 2 [NT]
+  - computing_math/particle_filter_nonlinear_tracking   # #63 Particle Filter Nonlinear [LE]
+  - computing_math/ranking_node_feature_parity_recovery_instance_1   # #65 Ranking Node Feature [FS]
+  - computing_math/synthetic_causal_structure_inference   # #66 Synthetic Causal Structure [NT]
+  - education_info/marc_remediation_folio_overlay   # #69 MARC Remediation FOLIO [FS]
+  - engineering/aerospace_low_thrust_trajectory   # #74 Low-Thrust LEO GEO [FS+LE]
+  - engineering/chisel_verilog_alignment_seq_1   # #76 Chisel-to-Verilog Source Location [FS]
+  - engineering/power_10kv_feeder_reliability_001   # #85 10kV Feeder Reliability [FS]
+  - engineering/sumo_urban_am_peak_calibration   # #88 SUMO Urban AM [FS]
+  - health_medicine/crf_sdtm_mapping_1   # #90 CRF SDTM Mapping (1) [FS]
+  - health_medicine/ct_geometry_calibration_catphan   # #92 CT Geometry Calibration [NT]
+  - health_medicine/flusight_offline_hosp_forecast_2024_12_14   # #95 FluSight Offline Hospital [NT]
+  - health_medicine/healthcare_sap_group_sequential_nsclc   # #97 NSCLC Group-Sequential SAP [FS]
+  - health_medicine/healthcare_tcga_luad_survival_kras   # #98 TCGA LUAD KRAS [NT]
+  - health_medicine/limited_angle_ct_dps_reconstruction   # #99 Limited-Angle CT Reconstruction [LE]
+  - health_medicine/obermeyer_bias_reproduction   # #102 obermeyer_bias_reproduction [LE]
+  - health_medicine/prostate_imrt_matrad_reproduction   # #103 Prostate IMRT matRad [FS]
+  - health_medicine/public_health_mask_mandate_ratio   # #104 Mask Mandate Moment-In-Time [FS]
+  - health_medicine/simglucose_safe_basal_control_instance_1   # #107 SimGlucose Safe Basal [LE]
+  - health_medicine/wsi_tumor_localization_1   # #108 Whole-Slide Tumor Localization [FS]
+  - legal/agora_governance_classify_instance_1   # #109 AGORA AI Governance [NT]
+  - life_sciences/WGS_Variant_Calling   # #110 WGS Variant Calling [NT]
+  - life_sciences/amber_three_stage_mmgbsa_workflow_instance_1   # #112 Amber Three-Stage MMGBSA [NT]
+  - life_sciences/cell_tracking_instance_1   # #113 Cell Tracking 1 [NT]
+  - life_sciences/merfish_image_decoding_segmentation_1   # #117 Single-FOV MERFISH Image [NT]
+  - life_sciences/tcga_brca_deg_analysis   # #121 TCGA BRCA Differential [NT]
+  - life_sciences/tms_marrow_cell_type_annotation_instance_1   # #122 Marrow Cell Type [NT]
+  - life_sciences/tp53_locus_variant_histone_browser_svg   # #123 K562 Genome Browser [NT]
+  - life_sciences/zdock_hiv_dimer_interface_scoring_v1   # #124 ZDOCK HIV Dimer [NT]
+  - other/aerobics_wc2026_portugal_trio_difficulty_scoring   # #125 Aerobics World Cup [LE]
+  - physical_sciences/climate_prediction   # #128 CMIP6 Climate Emulation [FS]
+  - physical_sciences/exact_diag_heisenberg_j1j2   # #130 Exact Diagonalization J1-J2 [FS]
+  - physical_sciences/gillespie_gene_regulatory_network   # #131 Gillespie SSA Tristable [NT]
+  - physical_sciences/glm_lake_calibration   # #132 GLM Lake Calibration [FS]
+  - physical_sciences/molecular_structure_plausibility   # #135 Molecular Structure Plausibility [NT]
+  - physical_sciences/mose2_bse_absorption_soc   # #136 Mose2 Bse Absorption [LE]
+  - physical_sciences/phonon_dispersion_thermodynamics   # #137 2D Hexagonal Lattice [LE]
+  - physical_sciences/silicon_bse_absorption   # #139 Silicon Bse Absorption [LE]
+  - social_sciences/atwood_2022_measles_vaccine_reproduction   # #142 Atwood 2022 Measles [FS]
+  - transport_safety/fds_single_compartment_detector_reconstruction   # #143 FDS Single-Compartment Detector [FS]
+numbers:
+  business_finance/legal_ma_consistency_audit_01: 1
+  legal/legal_dr_fees_01: 3
+  business_finance/american_option_pricing_ls: 7
+  life_sciences/cell_translocation_analysis: 8
+  health_medicine/nsclc_radiomics_cox_signature_v1: 12
+  life_sciences/idp_ensemble_scoring: 16
+  health_medicine/causal_ihdp_ite_estimation_6a_v1: 17
+  life_sciences/yeast_colony_detection: 18
+  business_finance/sse_northbound_programmatic_trading_01: 20
+  computing_math/cp_test_gen_1: 21
+  computing_math/recsys_cold_start_instance_1: 22
+  engineering/mpc_control_building_v1: 23
+  physical_sciences/computational_materials_science: 24
+  physical_sciences/hst_acs_wfc_visit_reduction: 25
+  psychology_neuro/celegans_neuron_tracking: 26
+  health_medicine/nhanes_confounder_sensitivity_analysis: 28
+  transport_safety/abm_hangzhou_metro: 30
+  business_finance/basel_operational_risk_bia_cn: 35
+  business_finance/digital_marketing_audience_segmentation_1: 37
+  business_finance/ff5_public_reconstruction: 39
+  business_finance/internal_employee_agent_instance_1: 41
+  business_finance/llm_ecosystem_privacy_audit_realdata_1: 42
+  business_finance/sec_10k_financial_parsing: 47
+  computing_math/cfr_game_theory_equilibrium: 50
+  computing_math/clustered_cyclic_code_circuit_level_simulation: 51
+  computing_math/cost_optimization_1: 52
+  computing_math/data_pipeline_etl_instance_1: 53
+  computing_math/dit_pipeline_cfg_alignment_fid_256_001: 54
+  computing_math/go_game_reconstruction_1: 56
+  computing_math/k8s_payment_api_root_cause_analysis: 59
+  computing_math/mp_checkpoint_consolidation_v2: 60
+  computing_math/paper_reproduction_instance_1: 62
+  computing_math/particle_filter_nonlinear_tracking: 63
+  computing_math/ranking_node_feature_parity_recovery_instance_1: 65
+  computing_math/synthetic_causal_structure_inference: 66
+  education_info/marc_remediation_folio_overlay: 69
+  engineering/aerospace_low_thrust_trajectory: 74
+  engineering/chisel_verilog_alignment_seq_1: 76
+  engineering/power_10kv_feeder_reliability_001: 85
+  engineering/sumo_urban_am_peak_calibration: 88
+  health_medicine/crf_sdtm_mapping_1: 90
+  health_medicine/ct_geometry_calibration_catphan: 92
+  health_medicine/flusight_offline_hosp_forecast_2024_12_14: 95
+  health_medicine/healthcare_sap_group_sequential_nsclc: 97
+  health_medicine/healthcare_tcga_luad_survival_kras: 98
+  health_medicine/limited_angle_ct_dps_reconstruction: 99
+  health_medicine/obermeyer_bias_reproduction: 102
+  health_medicine/prostate_imrt_matrad_reproduction: 103
+  health_medicine/public_health_mask_mandate_ratio: 104
+  health_medicine/simglucose_safe_basal_control_instance_1: 107
+  health_medicine/wsi_tumor_localization_1: 108
+  legal/agora_governance_classify_instance_1: 109
+  life_sciences/WGS_Variant_Calling: 110
+  life_sciences/amber_three_stage_mmgbsa_workflow_instance_1: 112
+  life_sciences/cell_tracking_instance_1: 113
+  life_sciences/merfish_image_decoding_segmentation_1: 117
+  life_sciences/tcga_brca_deg_analysis: 121
+  life_sciences/tms_marrow_cell_type_annotation_instance_1: 122
+  life_sciences/tp53_locus_variant_histone_browser_svg: 123
+  life_sciences/zdock_hiv_dimer_interface_scoring_v1: 124
+  other/aerobics_wc2026_portugal_trio_difficulty_scoring: 125
+  physical_sciences/climate_prediction: 128
+  physical_sciences/exact_diag_heisenberg_j1j2: 130
+  physical_sciences/gillespie_gene_regulatory_network: 131
+  physical_sciences/glm_lake_calibration: 132
+  physical_sciences/molecular_structure_plausibility: 135
+  physical_sciences/mose2_bse_absorption_soc: 136
+  physical_sciences/phonon_dispersion_thermodynamics: 137
+  physical_sciences/silicon_bse_absorption: 139
+  social_sciences/atwood_2022_measles_vaccine_reproduction: 142
+  transport_safety/fds_single_compartment_detector_reconstruction: 143
