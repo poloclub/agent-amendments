@@ -1,0 +1,15 @@
+id: R
+title: Route local OpenAI-compatible models to the unified loop
+family: harness
+category: routing
+status: adopted
+introduced: '2026-11-01'
+flags: {}
+diffs:
+  default: patch.diff
+depends_on: []
+conflicts_with: []
+defect: The unified agent loop is registered only for `openrouter/.*` model ids, so an `openai/<model>`
+  id served by a local OpenAI-compatible server (vLLM) never reaches it.
+fix: Register the loop for `(openrouter|openai)/.*`. This is the only change in the unpatched (U) arm.
+evidence: One line; U arm baseline for every model.
