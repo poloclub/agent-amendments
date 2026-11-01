@@ -1,0 +1,24 @@
+diff --git a/ale_run/agents/ale_claw/harness/model/helper_runtime.py b/ale_run/agents/ale_claw/harness/model/helper_runtime.py
+index f566854..e70ddf0 100644
+--- a/ale_run/agents/ale_claw/harness/model/helper_runtime.py
++++ b/ale_run/agents/ale_claw/harness/model/helper_runtime.py
+@@ -3,6 +3,7 @@
+ from __future__ import annotations
+ 
+ import json as _json
++import os
+ from dataclasses import dataclass
+ from typing import Any, Literal
+ 
+@@ -77,6 +78,11 @@ async def call_helper_model(
+         kwargs["timeout"] = timeout
+     if tools:
+         kwargs["tools"] = tools
++    # P2 (ALE_P2=1): OpenAI-compatible gateways (vLLM) reject litellm's
++    # reasoning_effort on helper chat calls; strip it unless P3 strap maps it.
++    if resolved.model.startswith("openai/") and os.environ.get("ALE_P2") == "1" and not _strap.active():
++        kwargs.pop("reasoning_effort", None)
++        kwargs["drop_params"] = True
+     response = await litellm.acompletion(**kwargs)
+     record_helper_usage(response, model=resolved.model, purpose=purpose)
+     choice = response.choices[0]

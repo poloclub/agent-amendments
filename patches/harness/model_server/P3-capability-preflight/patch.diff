@@ -1,0 +1,422 @@
+diff --git a/ale_run/agents/ale_claw/deployer.py b/ale_run/agents/ale_claw/deployer.py
+index 2771fda..de17054 100644
+--- a/ale_run/agents/ale_claw/deployer.py
++++ b/ale_run/agents/ale_claw/deployer.py
+@@ -181,6 +181,18 @@ class AleClawDeployer(BaseAgentDeployer):
+             resolved_model if summary_model == cfg.model
+             else resolve_model(summary_model)
+         )
++        # P3 strap check: capabilities from the runner preflight (or probe now).
++        if os.environ.get("ALE_P3_STRAP") == "1":
++            import json as _json
++            from .harness.model import strap as _strap
++            _caps = _strap.load_or_probe(os.environ.get("ALE_STRAP_CAPS"),
++                                         cfg.base_url, cfg.api_key, cfg.model)
++            _strap.set_caps(_caps)
++            (work_dir / "capabilities.json").write_text(_json.dumps(_strap.public(_caps), indent=1))
++            os.environ["CONTEXT_WINDOW_OVERRIDE"] = str(_caps["context_window"])
++            _a = _caps["checks"]["helper_auth"]
++            logger.info("ale-claw: P3 context_window=%s helper_auth=%s", _caps["context_window"],
++                        "ok" if _a.get("ok") else "FLAGGED " + str(_a.get("flag")))
+         ctx_override = os.environ.get("CONTEXT_WINDOW_OVERRIDE")
+         if ctx_override:
+             context_window_tokens = int(ctx_override)
+@@ -197,6 +209,8 @@ class AleClawDeployer(BaseAgentDeployer):
+         # ---- 4. Thinking config ----
+         thinking_config = self._build_thinking_config()
+         thinking_api_params = thinking_config.to_api_params(cfg.model)
++        logger.info("ale-claw: context_window_tokens=%d thinking main=%s params=%s",
++                    context_window_tokens, thinking_config.level.value, thinking_api_params)
+         gui_model = cfg.gui_model or cfg.auxiliary_model or cfg.model
+         gui_thinking_params = thinking_config.gui_params(gui_model)
+ 
+diff --git a/ale_run/agents/ale_claw/harness/model/helper_runtime.py b/ale_run/agents/ale_claw/harness/model/helper_runtime.py
+index 38972e1..f566854 100644
+--- a/ale_run/agents/ale_claw/harness/model/helper_runtime.py
++++ b/ale_run/agents/ale_claw/harness/model/helper_runtime.py
+@@ -39,6 +39,10 @@ async def call_helper_model(
+         connection_kwargs["api_key"] = api_key
+     if api_base is not None:
+         connection_kwargs["api_base"] = api_base
++    from . import strap as _strap
++    if _strap.active():  # P3 check 4: fill helper auth only where upstream left it unset
++        for k, v in _strap.helper_auth_kwargs().items():
++            connection_kwargs.setdefault(k, v)
+ 
+     if transport == "responses":
+         kwargs: dict[str, Any] = {
+diff --git a/ale_run/agents/ale_claw/harness/model/strap.py b/ale_run/agents/ale_claw/harness/model/strap.py
+new file mode 100644
+index 0000000..2e742b6
+--- /dev/null
++++ b/ale_run/agents/ale_claw/harness/model/strap.py
+@@ -0,0 +1,292 @@
++"""P3 strap check (ALE_P3_STRAP=1): probe the serving endpoint before the VM boots.
++
++Checks (written to capabilities.json):
++  1. context window   -- max_model_len from /v1/models  -> CONTEXT_WINDOW_OVERRIDE   (fail fast)
++  2. thinking vocab   -- max_tokens=1 probes on chat ``reasoning_effort`` and Responses
++                         ``reasoning.effort`` for minimal/low/medium/high/xhigh/none/omitted,
++                         plus whether Responses ``reasoning.summary`` is accepted
++  3. tool protocol    -- one tool call must come back as structured tool_calls (fail fast)
++  4. helper auth      -- flush/compaction/vision helpers get the main api_key/base_url (flagged)
++
++Level mapping (per transport): order off<minimal<low<medium<high<xhigh; a level maps to the
++nearest accepted value at or above it, else the nearest below, else the param is omitted.
++OFF is special: it maps to "none" if the server accepts it, else the param is omitted
++(mapping OFF upward would turn thinking ON).
++
++CLI:  python -m ale_run.agents.ale_claw.harness.model.strap <agent_cfg.yaml> <out capabilities.json>
++"""
++
++from __future__ import annotations
++
++import json
++import logging
++import os
++import sys
++import time
++import urllib.error
++import urllib.request
++from typing import Any
++
++logger = logging.getLogger(__name__)
++
++LEVEL_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh"]
++PROBE_EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "none"]
++TRANSPORTS = ("chat", "responses")
++
++_CAPS: dict[str, Any] | None = None
++
++
++class StrapError(RuntimeError):
++    def __init__(self, check: str, detail: str, fix: str):
++        self.check, self.detail, self.fix = check, detail, fix
++        super().__init__(f"P3 strap check FAILED [{check}]: {detail}. Fix: {fix}")
++
++
++# ---------------------------------------------------------------------------
++# mapping
++# ---------------------------------------------------------------------------
++
++def map_level(level: str, accepted: list[str] | None) -> str | None:
++    """Return the accepted effort value for ``level`` or None (omit the param)."""
++    level = (level or "off").lower()
++    if level == "adaptive":
++        level = "medium"
++    acc = [a for a in (accepted or []) if a in LEVEL_ORDER or a == "none"]
++    if level == "off":
++        return "none" if "none" in acc else None
++    ranked = [a for a in LEVEL_ORDER[1:] if a in acc]
++    if not ranked:
++        return None
++    i = LEVEL_ORDER.index(level) if level in LEVEL_ORDER else LEVEL_ORDER.index("medium")
++    above = [a for a in ranked if LEVEL_ORDER.index(a) >= i]
++    if above:
++        return above[0]
++    return ranked[-1]  # nearest below
++
++
++def describe_mapping(level: str, accepted: list[str] | None, transport: str) -> str:
++    v = map_level(level, accepted)
++    acc = ",".join(accepted or []) or "nothing"
++    return f"thinking {level.upper()} -> {v if v is not None else '(omitted)'} on {transport} (accepts {acc})"
++
++
++def set_caps(caps: dict[str, Any] | None) -> None:
++    global _CAPS
++    _CAPS = caps
++
++
++def get_caps() -> dict[str, Any] | None:
++    return _CAPS
++
++
++def active() -> bool:
++    return os.environ.get("ALE_P3_STRAP") == "1" and _CAPS is not None
++
++
++def params_for(level: str, transport: str) -> dict[str, Any]:
++    """Provider kwargs for ``level`` on ``transport`` using the probed vocabulary."""
++    caps = _CAPS or {}
++    th = (caps.get("thinking") or {}).get(transport) or {}
++    v = map_level(level, th.get("accepted"))
++    if v is None:
++        return {}
++    if transport == "chat":
++        # litellm rejects reasoning_effort for unknown openai/ models unless allowed explicitly
++        return {"reasoning_effort": v, "allowed_openai_params": ["reasoning_effort"]}
++    r: dict[str, Any] = {"effort": v}
++    if th.get("summary_accepted"):
++        r["summary"] = "concise"
++    return {"reasoning": r}
++
++
++def helper_auth_kwargs() -> dict[str, Any]:
++    """api_base/api_key for helper litellm calls (check 4)."""
++    caps = _CAPS or {}
++    a = caps.get("_auth") or {}
++    out = {}
++    if a.get("base_url"):
++        out["api_base"] = a["base_url"]
++    if a.get("api_key"):
++        out["api_key"] = a["api_key"]
++    return out
++
++
++# ---------------------------------------------------------------------------
++# probes
++# ---------------------------------------------------------------------------
++
++def _post(base: str, path: str, key: str | None, body: dict, timeout: float = 120) -> tuple[int, Any]:
++    req = urllib.request.Request(
++        base.rstrip("/") + path, data=json.dumps(body).encode(), method="POST",
++        headers={"Content-Type": "application/json", **({"Authorization": f"Bearer {key}"} if key else {})},
++    )
++    try:
++        with urllib.request.urlopen(req, timeout=timeout) as r:
++            return r.status, json.loads(r.read() or b"null")
++    except urllib.error.HTTPError as e:
++        raw = e.read()
++        try:
++            return e.code, json.loads(raw)
++        except Exception:
++            return e.code, raw.decode(errors="replace")[:500]
++
++
++def _get(base: str, path: str, key: str | None, timeout: float = 30) -> tuple[int, Any]:
++    req = urllib.request.Request(base.rstrip("/") + path,
++                                 headers={"Authorization": f"Bearer {key}"} if key else {})
++    try:
++        with urllib.request.urlopen(req, timeout=timeout) as r:
++            return r.status, json.loads(r.read())
++    except urllib.error.HTTPError as e:
++        return e.code, e.read().decode(errors="replace")[:500]
++
++
++def _err(resp: Any) -> str:
++    if isinstance(resp, dict):
++        e = resp.get("error", resp)
++        return str(e.get("message", e) if isinstance(e, dict) else e)[:300]
++    return str(resp)[:300]
++
++
++def run_preflight(base_url: str, api_key: str | None, model: str) -> dict[str, Any]:
++    t0 = time.time()
++    model_id = model.split("/", 1)[1] if model.startswith("openai/") else model
++    caps: dict[str, Any] = {"base_url": base_url, "model": model_id, "checks": {}}
++
++    # 4. helper auth (flag only)
++    auth = {"main_api_key_present": bool(api_key), "main_base_url_present": bool(base_url),
++            "helpers_receive": "api_base+api_key kwargs (flush, compaction, vision)"}
++    if not api_key:
++        auth.update(ok=False, flag="agent config has no api_key: flush/compaction/vision helpers "
++                    "would call litellm without a key (falls back to OPENAI_API_KEY env, "
++                    f"currently {'set' if os.environ.get('OPENAI_API_KEY') else 'UNSET'}). "
++                    "Fix: set config.api_key in the agent yaml.")
++    else:
++        auth["ok"] = True
++
++    # 1. context window (fail fast)
++    st, models = _get(base_url, "/models", api_key)
++    if st != 200 or not isinstance(models, dict):
++        raise StrapError("context_window", f"GET {base_url}/models -> {st} {_err(models)}",
++                         "start vLLM / the capture proxy and check config.base_url")
++    entry = next((m for m in models.get("data", []) if m.get("id") == model_id), None)
++    if entry is None or not entry.get("max_model_len"):
++        raise StrapError("context_window",
++                         f"model '{model_id}' not served or no max_model_len (served: "
++                         f"{[m.get('id') for m in models.get('data', [])]})",
++                         "match config.model to --served-model-name")
++    caps["context_window"] = int(entry["max_model_len"])
++    caps["checks"]["context_window"] = {"ok": True, "max_model_len": caps["context_window"]}
++    if auth["ok"]:
++        st_noauth, _ = _get(base_url, "/models", None)
++        auth["server_requires_key"] = st_noauth in (401, 403)
++
++    # 2. thinking vocabulary
++    thinking: dict[str, Any] = {}
++    msg = [{"role": "user", "content": "hi"}]
++    for tr in TRANSPORTS:
++        res: dict[str, Any] = {}
++        for v in PROBE_EFFORTS + [None]:
++            if tr == "chat":
++                body = {"model": model_id, "messages": msg, "max_tokens": 1}
++                if v is not None:
++                    body["reasoning_effort"] = v
++                st, r = _post(base_url, "/chat/completions", api_key, body)
++            else:
++                body = {"model": model_id, "input": "hi", "max_output_tokens": 1}
++                if v is not None:
++                    body["reasoning"] = {"effort": v}
++                st, r = _post(base_url, "/responses", api_key, body)
++            res[v or "omitted"] = {"status": st, **({} if st == 200 else {"error": _err(r)})}
++        acc = [v for v in PROBE_EFFORTS if res[v]["status"] == 200]
++        t = {"accepted": acc, "omitted_ok": res["omitted"]["status"] == 200, "probes": res}
++        if tr == "responses":
++            eff = next((a for a in acc if a != "none"), None)
++            body = {"model": model_id, "input": "hi", "max_output_tokens": 1,
++                    "reasoning": {**({"effort": eff} if eff else {}), "summary": "concise"}}
++            st, r = _post(base_url, "/responses", api_key, body)
++            t["summary_accepted"] = st == 200
++            if st != 200:
++                t["summary_error"] = _err(r)
++        thinking[tr] = t
++    caps["thinking"] = thinking
++    caps["checks"]["thinking_vocab"] = {"ok": True, **{tr: thinking[tr]["accepted"] for tr in TRANSPORTS}}
++
++    # 3. tool protocol (fail fast)
++    tool = {"type": "function", "function": {
++        "name": "ping", "description": "Health-check tool. Always call it when asked.",
++        "parameters": {"type": "object", "properties": {"x": {"type": "integer"}}, "required": ["x"]}}}
++    last = None
++    ok = False
++    for _ in range(2):
++        st, r = _post(base_url, "/chat/completions", api_key, {
++            "model": model_id, "max_tokens": 256, "temperature": 0, "tools": [tool], "tool_choice": "auto",
++            "chat_template_kwargs": {"enable_thinking": False},
++            "messages": [{"role": "user", "content": "Call the ping tool with x=1 now. Do not answer in text."}]})
++        last = (st, r)
++        if st == 200:
++            m = r["choices"][0]["message"]
++            tcs = m.get("tool_calls") or []
++            if tcs and tcs[0].get("function", {}).get("name") == "ping":
++                ok = True
++                break
++    if not ok:
++        st, r = last
++        content = (r["choices"][0]["message"].get("content") or "") if st == 200 and isinstance(r, dict) else _err(r)
++        caps["checks"]["tool_protocol"] = {"ok": False, "status": st, "content": content[:300]}
++        if st == 200 and ("<tool_call>" in content or "ping" in content or "<function" in content):
++            raise StrapError("tool_protocol", f"tool calls returned as text: {content[:160]!r}",
++                             "serve with --enable-auto-tool-choice --tool-call-parser qwen3_xml")
++        raise StrapError("tool_protocol", f"no structured tool_call (status {st}): {content[:160]!r}",
++                         "serve with --enable-auto-tool-choice --tool-call-parser qwen3_xml")
++    caps["checks"]["tool_protocol"] = {"ok": True, "structured_tool_calls": True}
++
++    caps["checks"]["helper_auth"] = auth
++    caps["main_transport"] = "chat"  # openai/ models drive the unified (acompletion) loop
++    caps["mappings"] = {tr: {lv: map_level(lv, thinking[tr]["accepted"]) for lv in LEVEL_ORDER}
++                        for tr in TRANSPORTS}
++    caps["preflight_s"] = round(time.time() - t0, 2)
++    caps["_auth"] = {"base_url": base_url, "api_key": api_key}
++    return caps
++
++
++def public(caps: dict[str, Any]) -> dict[str, Any]:
++    return {k: v for k, v in caps.items() if k != "_auth"}
++
++
++def load_or_probe(path: str | None, base_url: str, api_key: str | None, model: str) -> dict[str, Any]:
++    if path and os.path.exists(path):
++        caps = json.load(open(path))
++    else:
++        caps = run_preflight(base_url, api_key, model)
++        if path:
++            json.dump(public(caps), open(path, "w"), indent=1)
++    caps["_auth"] = {"base_url": base_url, "api_key": api_key}
++    return caps
++
++
++def main(argv: list[str]) -> int:
++    import yaml
++    cfg = yaml.safe_load(open(argv[0]))
++    c = cfg.get("config", {})
++    out = argv[1]
++    try:
++        caps = run_preflight(c.get("base_url"), c.get("api_key"), cfg["model"])
++    except StrapError as e:
++        print(str(e), file=sys.stderr)
++        json.dump({"ok": False, "failed_check": e.check, "detail": e.detail, "fix": e.fix},
++                  open(out, "w"), indent=1)
++        return 3
++    caps["ok"] = True
++    json.dump(public(caps), open(out, "w"), indent=1)
++    for tr in TRANSPORTS:
++        for lv in LEVEL_ORDER:
++            print(describe_mapping(lv, caps["thinking"][tr]["accepted"], tr))
++    a = caps["checks"]["helper_auth"]
++    print(f"context_window={caps['context_window']} tool_protocol=ok helper_auth="
++          f"{'ok' if a['ok'] else 'FLAGGED: ' + a['flag']}")
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main(sys.argv[1:]))
+diff --git a/ale_run/agents/ale_claw/harness/model/thinking.py b/ale_run/agents/ale_claw/harness/model/thinking.py
+index 62a4a3e..2cb10f6 100644
+--- a/ale_run/agents/ale_claw/harness/model/thinking.py
++++ b/ale_run/agents/ale_claw/harness/model/thinking.py
+@@ -72,7 +72,9 @@ class ThinkingConfig:
+ 
+     def to_api_params(self, model: str) -> dict[str, Any]:
+         """Return provider-specific kwargs for the main agent loop."""
+-        return resolve_thinking_params(self.level, model, transport="responses")
++        from . import strap as _strap
++        transport = "chat" if _strap.active() else "responses"  # P3: unified loop uses acompletion
++        return resolve_thinking_params(self.level, model, transport=transport)
+ 
+     def flush_params(
+         self, model: str, *, runtime: ResolvedModel | None = None
+@@ -215,6 +217,11 @@ def resolve_thinking_params(
+     Returns:
+         Dict of provider-specific kwargs, or empty dict if level is OFF.
+     """
++    from . import strap as _strap
++    if _strap.active() and model.lower().startswith("openai/"):
++        # P3 strap: map onto the probed per-transport vocabulary (OFF -> "none").
++        return _strap.params_for(level.value, transport)
++
+     if level == ThinkLevel.OFF:
+         return {}
+ 
+@@ -222,6 +229,7 @@ def resolve_thinking_params(
+ 
+     # OpenRouter: unified reasoning param for all providers.
+     # OpenRouter translates effort levels to provider-specific formats internally.
++
+     if model_lower.startswith("openrouter/"):
+         return _openrouter_params(level)
+ 
+diff --git a/ale_run/orchestration/runner.py b/ale_run/orchestration/runner.py
+index 313336a..a370fed 100644
+--- a/ale_run/orchestration/runner.py
++++ b/ale_run/orchestration/runner.py
+@@ -90,6 +90,7 @@ class Runner:
+ 
+         await asyncio.to_thread(check_host_dependencies, (unit.task_path for unit in unit_list))
+         await check_judges(unit_list)
++        _p3_strap_preflight(unit_list, self._output_root)
+ 
+         self._output_root.mkdir(parents=True, exist_ok=True)
+ 
+@@ -137,3 +138,29 @@ class Runner:
+             return_exceptions=False,
+         )
+         return list(results)
++
++
++def _p3_strap_preflight(unit_list, output_root) -> None:
++    """P3 strap (ALE_P3_STRAP=1): probe each ale_claw endpoint before any sandbox
++    starts. Fails fast (StrapError) on a missing context window or a server that
++    returns tool calls as text; writes capabilities.json that the deployer loads."""
++    import os
++    from pathlib import Path
++    if os.environ.get("ALE_P3_STRAP") != "1":
++        return
++    from ..agents.ale_claw.harness.model import strap
++    for unit in unit_list:
++        spec = unit.agent_spec
++        cfg = spec.config or {}
++        if "ale_claw" not in spec.class_ or not str(cfg.get("model", "")).startswith("openai/"):
++            continue
++        path = os.environ.get("ALE_STRAP_CAPS") or str(Path(output_root) / "capabilities.json")
++        os.environ["ALE_STRAP_CAPS"] = path
++        if os.path.exists(path):
++            continue
++        Path(path).parent.mkdir(parents=True, exist_ok=True)
++        caps = strap.load_or_probe(path, cfg.get("base_url"), cfg.get("api_key"), cfg["model"])
++        logger.info("P3 strap preflight ok: %s", path)
++        for tr in strap.TRANSPORTS:
++            for lv in ("off", "low", "medium", "high", "xhigh"):
++                logger.info("P3 %s", strap.describe_mapping(lv, caps["thinking"][tr]["accepted"], tr))

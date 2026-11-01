@@ -5,3 +5,7 @@ stacks:
   U:
     description: Unpatched baseline - the routing fix, plus P60 (host-side grading safety, every arm).
     add: [R]
+  P:
+    description: Harness patches.
+    extends: U
+    add: [P3, P2, P6]

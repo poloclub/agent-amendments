@@ -1,0 +1,17 @@
+id: P2
+title: Strip reasoning_effort on helper calls to OpenAI-compatible servers
+family: harness
+category: model_server
+status: adopted
+introduced: '2026-11-01'
+flags:
+  ALE_P2: 1 = on
+diffs:
+  default: patch.diff
+depends_on:
+- P3
+conflicts_with: []
+defect: Compaction and memory-flush helper calls send litellm's `reasoning_effort`, which vLLM/litellm
+  reject; the summary call fails and the task prompt is lost from context.
+fix: On `openai/` models, drop `reasoning_effort` from helper chat calls (with `drop_params`) unless the
+  P3 capability map translates it.
