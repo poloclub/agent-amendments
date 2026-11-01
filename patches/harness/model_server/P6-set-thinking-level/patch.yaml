@@ -1,0 +1,17 @@
+id: P6
+title: set_thinking_level tool (ported, off)
+family: harness
+category: model_server
+status: experimental
+introduced: '2026-11-01'
+flags:
+  ALE_P6: 1 = on
+diffs:
+  default: patch.diff
+depends_on:
+- P3
+conflicts_with: []
+defect: The thinking level is fixed for the whole run.
+fix: A `set_thinking_level` tool changes the main-loop level from the next call, mapped through the P3
+  capability map; every change is logged to the transcript.
+evidence: Off in every reported arm; the model never called it when enabled.

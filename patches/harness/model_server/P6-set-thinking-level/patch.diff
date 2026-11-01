@@ -1,0 +1,176 @@
+diff --git a/ale_run/agents/ale_claw/deployer.py b/ale_run/agents/ale_claw/deployer.py
+index de17054..fb9b45d 100644
+--- a/ale_run/agents/ale_claw/deployer.py
++++ b/ale_run/agents/ale_claw/deployer.py
+@@ -268,6 +268,13 @@ class AleClawDeployer(BaseAgentDeployer):
+         if cfg.disabled_tools:
+             tools = [t for t in tools if getattr(t, "name", "") not in cfg.disabled_tools]
+             logger.info("ale-claw: disabled_tools=%s", cfg.disabled_tools)
++        p6_tool = None
++        if os.environ.get("ALE_P6") == "1":  # P6: off by default
++            from .harness.tools.tools_thinking import SetThinkingLevelTool
++            p6_tool = SetThinkingLevelTool(initial_level=thinking_config.level.value,
++                                           session_mgr=session_mgr)
++            tools.append(p6_tool)
++            logger.info("ale-claw: P6 set_thinking_level tool enabled")
+         tool_summaries = get_tool_summaries(tools)
+ 
+         # ---- 7. System prompt + AGENTS.md + TASK_MEMORY.md context ----
+@@ -318,6 +325,8 @@ class AleClawDeployer(BaseAgentDeployer):
+             registry=registry,
+             **thinking_api_params,
+         )
++        if p6_tool is not None:
++            p6_tool.agent = agent
+ 
+         # ---- 9. Cross-run replay (always empty v1) ----
+         prior_entries = session_mgr.load_history()
+diff --git a/ale_run/agents/ale_claw/harness/tools/tools_thinking.py b/ale_run/agents/ale_claw/harness/tools/tools_thinking.py
+new file mode 100644
+index 0000000..2862333
+--- /dev/null
++++ b/ale_run/agents/ale_claw/harness/tools/tools_thinking.py
+@@ -0,0 +1,143 @@
++"""P6 (ALE_P6=1): ``set_thinking_level`` tool.
++
++Changes the main-loop thinking level from the next model call onward (persists).
++Helpers (memory flush, compaction, vision) keep their configured levels.
++Every change is appended to the transcript as a ``thinking_level_change`` entry
++(step, from, to, applied, reason). Mapping onto the server vocabulary comes from
++the P3 strap capabilities (capabilities.json).
++"""
++
++from __future__ import annotations
++
++import json
++import logging
++from typing import Any
++
++from agent.tools.base import BaseTool, register_tool
++
++from ..model import strap
++
++logger = logging.getLogger(__name__)
++
++TOOL_LEVELS = ["off", "low", "medium", "high", "xhigh"]
++_THINK_KEYS = ("reasoning_effort", "reasoning", "allowed_openai_params")
++
++
++def _applied(params: dict[str, Any]) -> str:
++    if "reasoning_effort" in params:
++        return str(params["reasoning_effort"])
++    if "reasoning" in params:
++        return str(params["reasoning"].get("effort"))
++    return "(param omitted: server default)"
++
++
++@register_tool("set_thinking_level")
++class SetThinkingLevelTool(BaseTool):
++    def __init__(self, *, initial_level: str, session_mgr=None, cfg=None):
++        self.level = initial_level
++        self.session_mgr = session_mgr
++        self.agent = None  # bound after OpenClawComputerAgent is built
++        super().__init__(cfg)
++
++    @property
++    def description(self) -> str:
++        return (
++            "Set how much the model reasons before each reply for the rest of the run "
++            "(main agent only; takes effect on the next call). Use higher levels for hard "
++            "planning/debugging steps and lower levels for routine file/command steps to save "
++            "time and context. Levels: off|low|medium|high|xhigh. Returns the level actually "
++            "applied after mapping to what the server supports."
++        )
++
++    @property
++    def parameters(self) -> dict:
++        return {
++            "type": "object",
++            "properties": {
++                "level": {"type": "string", "enum": TOOL_LEVELS,
++                          "description": "Requested thinking level."},
++                "reason": {"type": "string", "description": "Why you are changing the level."},
++            },
++            "required": ["level", "reason"],
++        }
++
++    # -- helpers -------------------------------------------------------------
++    def _accepted(self) -> list[str]:
++        caps = strap.get_caps() or {}
++        return ((caps.get("thinking") or {}).get("chat") or {}).get("accepted") or []
++
++    def _example(self, accepted: list[str]) -> str:
++        lvl = next((a for a in ("medium", "low", "xhigh", "high") if a in accepted and a in TOOL_LEVELS),
++                   "medium")
++        return f'set_thinking_level(level="{lvl}", reason="<why>")'
++
++    def _step(self) -> int | None:
++        try:
++            return self.session_mgr.get_step_count() if self.session_mgr else None
++        except Exception:
++            return None
++
++    def _log(self, frm: str, to: str, applied: str, reason: str, changed: bool) -> None:
++        rec = {"step": self._step(), "from": frm, "to": to, "applied": applied,
++               "reason": reason, "changed": changed}
++        print(f"[P6] thinking level change {json.dumps(rec)}")
++        if self.session_mgr is None:
++            return
++        try:
++            from ..session import TranscriptEntry, _new_id, _now_iso
++            entry = TranscriptEntry(type="thinking_level_change", id=_new_id("thk"),
++                                    parent_id=self.session_mgr._last_entry_id,  # noqa: SLF001
++                                    timestamp=_now_iso(), data=rec)
++            self.session_mgr._append_entry(entry)  # noqa: SLF001
++        except Exception as e:  # never break the run over logging
++            logger.warning("P6 transcript log failed: %s", e)
++
++    # -- call ----------------------------------------------------------------
++    def call(self, params: str | dict, **kwargs) -> str:
++        accepted = self._accepted()
++        acc_txt = ", ".join(accepted) if accepted else "none"
++        if isinstance(params, dict):
++            p = params
++        else:
++            try:
++                p = json.loads(params)
++                assert isinstance(p, dict)
++            except Exception:
++                return (f"Not applied: arguments were not a valid JSON object ({str(params)[:80]!r}). "
++                        f"Level unchanged at '{self.level}'. Next call: {self._example(accepted)}")
++        req = str(p.get("level", "")).strip().lower()
++        reason = str(p.get("reason", "")).strip()
++
++        if req not in TOOL_LEVELS:
++            return (f"Not applied: '{p.get('level')}' is not a thinking level. "
++                    f"Valid levels: {'|'.join(TOOL_LEVELS)}. Server accepts reasoning_effort values: "
++                    f"{acc_txt} (capabilities.json). Level unchanged at '{self.level}'. "
++                    f"Next call: {self._example(accepted)}")
++        if not reason:
++            return (f"Not applied: 'reason' is required. Level unchanged at '{self.level}'. "
++                    f"Next call: set_thinking_level(level=\"{req}\", reason=\"<why>\")")
++        if self.agent is None or strap.get_caps() is None:
++            return ("Cannot change thinking level: the server capability probe (P3 strap) is not "
++                    f"active, so no mapping is available. Level stays '{self.level}'. "
++                    "Continue the task without calling this tool.")
++        if not accepted:
++            return ("Cannot change thinking level: this server accepted no reasoning_effort values "
++                    f"during the capability probe, so the request would be ignored. Level stays "
++                    f"'{self.level}'. Continue the task without calling this tool.")
++
++        new = strap.params_for(req, "chat")
++        old_applied = _applied({k: v for k, v in self.agent.kwargs.items() if k in _THINK_KEYS})
++        new_applied = _applied(new)
++        frm = self.level
++        if new_applied == old_applied:
++            self._log(frm, req, new_applied, reason, changed=False)
++            self.level = req
++            return (f"No change: requested {req}; server supports {acc_txt}; {req} maps to "
++                    f"{new_applied}, which is already applied.")
++        for k in _THINK_KEYS:
++            self.agent.kwargs.pop(k, None)
++        self.agent.kwargs.update(new)
++        self.level = req
++        self._log(frm, req, new_applied, reason, changed=True)
++        return (f"Applied: requested {req}; server supports {acc_txt}; applied {new_applied} "
++                f"(was {old_applied}). Takes effect from your next call and persists.")
