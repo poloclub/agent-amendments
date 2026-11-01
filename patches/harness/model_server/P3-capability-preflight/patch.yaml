@@ -1,0 +1,19 @@
+id: P3
+title: Model-server capability probe before the VM boots
+family: harness
+category: model_server
+status: adopted
+introduced: '2026-11-01'
+flags:
+  ALE_P3_STRAP: 1 = on
+  ALE_STRAP_CAPS: path of capabilities.json (set by the runner)
+diffs:
+  default: patch.diff
+depends_on: []
+conflicts_with: []
+defect: The harness assumes a 200K context window and the provider's thinking vocabulary; against a local
+  server the flush goes over the Responses path with `reasoning.effort` and gets a 400, and nothing checks
+  the server first.
+fix: A preflight probes the context window, the accepted thinking values per transport and whether tool
+  calls come back structured; writes `capabilities.json`; maps thinking levels onto what the server accepts;
+  and aborts before any sandbox starts on a mismatch.
