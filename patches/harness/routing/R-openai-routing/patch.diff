@@ -1,0 +1,13 @@
+diff --git a/ale_run/agents/ale_claw/harness/model/unified_loop.py b/ale_run/agents/ale_claw/harness/model/unified_loop.py
+index 9ea2631..56d4111 100644
+--- a/ale_run/agents/ale_claw/harness/model/unified_loop.py
++++ b/ale_run/agents/ale_claw/harness/model/unified_loop.py
+@@ -571,7 +571,7 @@ def _convert_response_to_output(response: Any) -> Dict[str, Any]:
+ # Unified agent loop
+ # ---------------------------------------------------------------------------
+ 
+-@register_agent(models=r"openrouter/.*", priority=10)
++@register_agent(models=r"(openrouter|openai)/.*", priority=10)  # routing fix: local OpenAI-compatible (vLLM)
+ class UnifiedAgentConfig(AsyncAgentConfig):
+     """Unified agent loop for OpenRouter — all providers via acompletion().
+ 

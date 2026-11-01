@@ -1,0 +1,7 @@
+# Patch stacks. Each stack extends another and appends patches; diffs are applied in
+# order, each written against the tree the earlier patches produced. Arms (conf/arm)
+# pick a stack and a flag set; within a stack every patch is off unless its flag is set.
+stacks:
+  U:
+    description: Unpatched baseline - the routing fix, plus P60 (host-side grading safety, every arm).
+    add: [R]

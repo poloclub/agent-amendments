@@ -1,0 +1,8 @@
+# U: unpatched baseline. Upstream at the pinned commit plus the routing fix only
+# (local OpenAI-compatible models reach the unified loop). No ALE_* flag is set.
+name: U
+label: U
+variant: ${.name}     # run-directory name; ablations append -no<patch>
+stack: U
+description: Upstream ALE-Claw with only the routing fix.
+env: {}
