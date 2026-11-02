@@ -1,0 +1,90 @@
+diff --git a/ale_run/agents/ale_claw/deployer.py b/ale_run/agents/ale_claw/deployer.py
+index fb9b45d..bbdb132 100644
+--- a/ale_run/agents/ale_claw/deployer.py
++++ b/ale_run/agents/ale_claw/deployer.py
+@@ -350,6 +350,9 @@ class AleClawDeployer(BaseAgentDeployer):
+         # litellm reads OPENROUTER_API_KEY / ANTHROPIC_API_KEY etc straight
+         # from os.environ — operator populates the shell, no patching needed.
+         max_steps = cfg.max_turns
++        logger.info("ale-claw: patches P2=%s P3_STRAP=%s P4=%s P5=%s P5B=%s P6=%s P7=%s P8=%s max_steps=%s",
++                    *(os.environ.get(k, "0") for k in ("ALE_P2", "ALE_P3_STRAP", "ALE_P4",
++                      "ALE_P5_VM_PREP", "ALE_P5B", "ALE_P6", "ALE_P7", "ALE_P8")), max_steps)
+         t0 = time.monotonic()
+         step = 0
+         task_completed = False
+diff --git a/ale_run/tasks/driver.py b/ale_run/tasks/driver.py
+index 4818724..9b9064e 100644
+--- a/ale_run/tasks/driver.py
++++ b/ale_run/tasks/driver.py
+@@ -15,6 +15,7 @@ from __future__ import annotations
+ import asyncio
+ import logging
+ import math
++import os
+ from typing import Any, Awaitable, Callable, Dict
+ 
+ from cua_bench.computers.remote import RemoteDesktopSession
+@@ -261,6 +262,47 @@ def install_resilient_cua_commands(interface: Any, *, os_type: str = "linux") ->
+     interface._ale_resilient_commands = True
+ 
+ 
++class _P8Result(dict):
++    """dict (keys unchanged) that also exposes .returncode/.return_code/.stdout/.stderr/.success
++    like subprocess.CompletedProcess, for task code written against that shape."""
++
++    def __getattr__(self, name: str) -> Any:
++        if name in ("returncode", "return_code"):
++            rc = self.get("return_code", self.get("returncode"))
++            if rc is None:
++                rc = 0 if self.get("success", True) else 1
++            return rc
++        if name in self:
++            return self[name]
++        if name in ("stdout", "stderr"):
++            return ""
++        raise AttributeError(name)
++
++
++def _p8_wrap_run_command(session: Any) -> None:
++    """P8 trial (ALE_P8=1): let session.run_command accept ``timeout`` (cua-bench 0.2.7's
++    RemoteDesktopSession.run_command only takes ``check``). Idempotent."""
++    if os.environ.get("ALE_P8") != "1" or session is None:
++        return
++    if getattr(session, "_ale_p8_wrapped", False):
++        return
++    orig = session.run_command
++
++    async def run_command(command, *, check=True, timeout=None):
++        if timeout is None:
++            res = await orig(command, check=check)
++        else:
++            logger.info("P8 shim: run_command received timeout=%s", timeout)
++            res = await asyncio.wait_for(orig(command, check=check), timeout)
++        if isinstance(res, dict) and not isinstance(res, _P8Result):
++            res = _P8Result(res)
++        logger.info("P8 shim: run_command rc=%s", getattr(res, "returncode", "?"))
++        return res
++
++    session.run_command = run_command
++    session._ale_p8_wrapped = True
++
++
+ class TaskDriver:
+     """Task setup + evaluate against a pre-opened DesktopSession.
+ 
+@@ -314,6 +356,7 @@ class TaskDriver:
+         new_session = await self._rebuilder()
+         self._session = new_session
+         self._install_resilient(new_session)
++        _p8_wrap_run_command(new_session)
+         return True
+ 
+     @property
+@@ -371,6 +414,7 @@ class TaskDriver:
+             try:
+                 logger.info("Running task setup (attempt %d/%d)...",
+                             attempt + 1, _CUA_SESSION_ATTEMPTS)
++                _p8_wrap_run_command(self._session)
+                 result = setup_fn(task_cfg, self._session)
+                 if asyncio.iscoroutine(result):
+                     await result

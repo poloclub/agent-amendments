@@ -8,4 +8,4 @@ stacks:
   P:
     description: Harness patches.
     extends: U
-    add: [P3, P2, P6]
+    add: [P3, P2, P4, P6, P8, P9]

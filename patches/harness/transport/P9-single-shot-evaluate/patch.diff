@@ -1,0 +1,186 @@
+diff --git a/ale_run/agents/ale_claw/harness/tools/tools_shell.py b/ale_run/agents/ale_claw/harness/tools/tools_shell.py
+index b2926eb..ed7e4e1 100644
+--- a/ale_run/agents/ale_claw/harness/tools/tools_shell.py
++++ b/ale_run/agents/ale_claw/harness/tools/tools_shell.py
+@@ -38,6 +38,12 @@ import asyncio
+ import json
+ import logging
+ import os
++
++try:  # P9 (ALE_P9=1): single-shot REST run_command in the agent worker process too
++    from ale_run import p9_transport as _p9
++    _p9.install()
++except Exception:  # noqa: BLE001
++    pass
+ import time
+ from typing import TYPE_CHECKING, Optional, Union
+ 
+diff --git a/ale_run/p9_transport.py b/ale_run/p9_transport.py
+new file mode 100644
+index 0000000..e1f5e79
+--- /dev/null
++++ b/ale_run/p9_transport.py
+@@ -0,0 +1,111 @@
++"""P9 (ALE_P9=1): single-shot, timeout-honouring run_command for EVERY caller.
++
++Upstream defect (cua-computer GenericComputerInterface.run_command):
++  * REST is posted with aiohttp's default 300 s total timeout; on any failure the
++    SAME command is re-sent over WebSocket (120 s recv, 3 retries). Commands
++    longer than 300 s are therefore started two or more times (proved with VM
++    markers; #17's evaluate ran predict.sh 6 times concurrently).
++P9 replaces ``run_command`` on the interface class so that every caller (task
++setup, evaluate, the driver's resilient/detached helpers, ale_claw exec) posts
++the command exactly ONCE over REST, with a client timeout of the caller's
++timeout (or a generous default) plus a margin, and never falls back to
++WebSocket. On transport failure it raises; it never re-sends.
++
++Task, prompt and grader code are untouched.
++"""
++
++from __future__ import annotations
++
++import json
++import logging
++import os
++from typing import Any
++
++logger = logging.getLogger(__name__)
++
++P9_DEFAULT_TIMEOUT_S = float(os.environ.get("ALE_P9_DEFAULT_TIMEOUT_S", "3600"))
++P9_MARGIN_S = 60.0
++
++
++def enabled() -> bool:
++    return os.environ.get("ALE_P9") == "1"
++
++
++class P9TransportError(RuntimeError):
++    """REST run_command failed; the command was NOT re-sent (it may or may not have run)."""
++
++
++async def p9_run_command(self: Any, command: str, timeout: float | None = None, **_: Any) -> Any:
++    import aiohttp
++    from computer.interface.models import CommandResult
++
++    try:
++        from core.http import cua_version_headers  # type: ignore
++        extra = cua_version_headers()
++    except Exception:  # noqa: BLE001
++        extra = {}
++    headers = {"Content-Type": "application/json", **extra}
++    if getattr(self, "api_key", None):
++        headers["X-API-Key"] = self.api_key
++    if getattr(self, "vm_name", None):
++        headers["X-Container-Name"] = self.vm_name
++    budget = float(timeout) if timeout else P9_DEFAULT_TIMEOUT_S
++    # No server-side timeout param: the server would kill the command, which
++    # upstream never did; the client budget only bounds how long we wait.
++    payload = {"command": "run_command", "params": {"command": p10_wrap(command)}}
++    try:
++        async with aiohttp.ClientSession(
++            timeout=aiohttp.ClientTimeout(total=budget + P9_MARGIN_S)
++        ) as sess:
++            async with sess.post(self.rest_uri, json=payload, headers=headers) as resp:
++                text = (await resp.text()).strip()
++    except Exception as e:  # noqa: BLE001
++        logger.warning("P9: run_command REST failed after <= %.0fs, NOT re-sent: %s: %s",
++                       budget + P9_MARGIN_S, type(e).__name__, e)
++        raise P9TransportError(f"P9 REST run_command failed (not re-sent): {type(e).__name__}: {e}") from e
++    if text.startswith("data: "):
++        text = text[6:]
++    try:
++        result = json.loads(text)
++    except json.JSONDecodeError as e:
++        raise P9TransportError(f"P9 malformed run_command response: {text[:200]!r}") from e
++    if not result.get("success", False):
++        raise RuntimeError(result.get("error", "Failed to run command"))
++    return CommandResult(
++        stdout=result.get("stdout", ""),
++        stderr=result.get("stderr", ""),
++        returncode=result.get("return_code", 0),
++    )
++
++
++def install() -> bool:
++    """Patch GenericComputerInterface.run_command (idempotent). Returns True if active."""
++    if not enabled():
++        return False
++    try:
++        from computer.interface.generic import GenericComputerInterface
++    except Exception as e:  # noqa: BLE001
++        logger.warning("P9: cannot import cua interface (%s); not installed", e)
++        return False
++    if getattr(GenericComputerInterface, "_ale_p9", False):
++        return True
++    GenericComputerInterface._ale_p9_orig_run_command = GenericComputerInterface.run_command
++    GenericComputerInterface.run_command = p9_run_command
++    GenericComputerInterface._ale_p9 = True
++    logger.info("P9: single-shot REST run_command installed (default %.0fs + %.0fs margin)",
++                P9_DEFAULT_TIMEOUT_S, P9_MARGIN_S)
++    return True
++
++
++# Detached launch that really returns immediately. cua-server's subprocess
++# inherits extra dups of its stdout/stderr pipes (e.g. fds 22/24, not
++# close-on-exec), so `nohup cmd >/dev/null 2>&1 &` keeps the pipe open and the
++# server's communicate() waits for the background job to exit. Popen with
++# close_fds (default) + a new session closes every inherited descriptor.
++def detached_launch_cmd(wrap_f: str) -> str:
++    py = (
++        "import subprocess;"
++        f"subprocess.Popen(['bash',{wrap_f!r}],stdin=subprocess.DEVNULL,"
++        "stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True,close_fds=True)"
++    )
++    return f'python3 -c "{py}"'
+diff --git a/ale_run/tasks/driver.py b/ale_run/tasks/driver.py
+index 9b9064e..4538b72 100644
+--- a/ale_run/tasks/driver.py
++++ b/ale_run/tasks/driver.py
+@@ -21,6 +21,9 @@ from typing import Any, Awaitable, Callable, Dict
+ from cua_bench.computers.remote import RemoteDesktopSession
+ 
+ from .loader import TaskLoader
++from .. import p9_transport as _p9
++
++_p9.install()  # P9 (ALE_P9=1): single-shot REST run_command for every caller
+ 
+ logger = logging.getLogger(__name__)
+ 
+@@ -79,6 +82,11 @@ def _is_transient_cua_result(result: dict | None) -> bool:
+ 
+ def _is_transient_cua_error(error: object) -> bool:
+     text = str(error)
++    if _p9.enabled() and ("P9 REST run_command failed" in text or "P9 malformed" in text
++                          or "detached command exceeded" in text):
++        # P9: the command was already sent (it may be running); retrying the
++        # whole setup/evaluate would start it again. Never treat as transient.
++        return False
+     return any(snippet in text for snippet in _TRANSIENT_ERROR_SNIPPETS)
+ 
+ 
+@@ -133,6 +141,8 @@ async def _detached_run_command(
+             f"touch '{done_f}'\n"
+         )
+         launch = f"nohup bash '{wrap_f}' >/dev/null 2>&1 &"
++        if _p9.enabled():  # P9: launch that returns immediately (closes inherited pipe fds)
++            launch = _p9.detached_launch_cmd(wrap_f)
+         done_check = f"[ -f '{done_f}' ] && echo __DONE__ || echo __WAIT__"
+         cleanup = f"rm -rf '{jdir}'"
+         cmd_body = command + "\n"
+@@ -143,9 +153,15 @@ async def _detached_run_command(
+         await raw_run_command(mkdir)
+         await interface.write_text(cmd_f, cmd_body)
+         await interface.write_text(wrap_f, wrap)
+-        await raw_run_command(launch)
++        if not _p9.enabled():
++            await raw_run_command(launch)
+     except Exception as e:  # noqa: BLE001
+         raise _DetachedSetupError(str(e)) from e
++    if _p9.enabled():
++        # P9: once the launch has been SENT the command may be running, so a
++        # failure here must never fall back to a direct (second) run.
++        await raw_run_command(launch, timeout=60)
++        logger.info("P9: detached launch returned for %s", jid)
+ 
+     # --- collect: poll the done-marker (short, drop-resistant calls), backing
+     #     off to a 30s ceiling, then read the on-disk result. Failures here

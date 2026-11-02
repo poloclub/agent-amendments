@@ -1,0 +1,19 @@
+id: P4
+title: Exec honours the requested timeout; one REST post, no re-send
+family: harness
+category: transport
+status: adopted
+introduced: '2026-11-01'
+flags:
+  ALE_P4: 1 = on
+diffs:
+  default: patch.diff
+depends_on: []
+conflicts_with: []
+defect: The exec tool clamps timeouts to 300 s, and the computer-server client posts with aiohttp's default
+  300 s total timeout and then silently re-sends over WebSocket, so a command longer than 300 s is cut
+  off and can run twice.
+fix: Raise the clamp to the wall budget and post `run_command` once over REST with timeout + 30 s and
+  no fallback.
+evidence: 'Live check: `sleep 400` with timeout 500 returns rc 0 at 400.1 s; upstream re-started the same
+  command exactly 300 s after the first start.'

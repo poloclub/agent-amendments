@@ -1,0 +1,67 @@
+diff --git a/ale_run/agents/ale_claw/harness/tools/tools_shell.py b/ale_run/agents/ale_claw/harness/tools/tools_shell.py
+index 5ce4a68..b2926eb 100644
+--- a/ale_run/agents/ale_claw/harness/tools/tools_shell.py
++++ b/ale_run/agents/ale_claw/harness/tools/tools_shell.py
+@@ -35,7 +35,9 @@ Key difference from OpenClaw:
+ from __future__ import annotations
+ 
+ import asyncio
++import json
+ import logging
++import os
+ import time
+ from typing import TYPE_CHECKING, Optional, Union
+ 
+@@ -110,11 +112,38 @@ def _resolve_timeout(raw: object, default: int) -> int:
+     clamped = int(raw)
+     if clamped < _MIN_TIMEOUT_SECONDS:
+         return _MIN_TIMEOUT_SECONDS
+-    if clamped > _MAX_TIMEOUT_SECONDS:
+-        return _MAX_TIMEOUT_SECONDS
++    cap = _P4_MAX_TIMEOUT_SECONDS if os.environ.get("ALE_P4") == "1" else _MAX_TIMEOUT_SECONDS
++    if clamped > cap:
++        return cap
+     return clamped
+ 
+ 
++# P4 (ALE_P4=1): honor the agent-requested exec timeout. Upstream caps it at
++# 300 s, and cua's interface.run_command posts via aiohttp with its default
++# 300 s total timeout, then on failure silently RE-SENDS the command over
++# WebSocket (120 s recv timeout) -- so long commands were cut at 300 s and could
++# run twice. P4 posts run_command once over REST with timeout+30 s and no
++# fallback. The wall budget (orchestration) remains the outer bound.
++_P4_MAX_TIMEOUT_SECONDS = 7200
++
++
++async def _p4_run_command(interface, command: str, timeout_s: int):
++    import aiohttp
++    from types import SimpleNamespace
++    payload = {"command": "run_command", "params": {"command": command}}
++    to = aiohttp.ClientTimeout(total=timeout_s + 30)
++    async with aiohttp.ClientSession(timeout=to) as sess:
++        async with sess.post(rest_uri, json=payload, headers=headers) as resp:
++            text = (await resp.text()).strip()
++    if text.startswith("data: "):
++        text = text[6:]
++    result = json.loads(text)
++    if not result.get("success", False):
++        raise RuntimeError(result.get("error", "Failed to run command"))
++    return SimpleNamespace(stdout=result.get("stdout", ""), stderr=result.get("stderr", ""),
++                           returncode=result.get("return_code", 0))
++
++
+ # ---------------------------------------------------------------------------
+ # ExecTool
+ # ---------------------------------------------------------------------------
+@@ -222,8 +251,10 @@ class ExecTool(BaseTool):
+         wrapped = _wrap_with_cwd(command, cwd)
+         t0 = time.monotonic()
+         try:
++            coro = (_p4_run_command(self.interface, wrapped, timeout_seconds)
++                    if os.environ.get("ALE_P4") == "1" else self.interface.run_command(wrapped))
+             result = await asyncio.wait_for(
+-                self.interface.run_command(wrapped),
++                coro,
+                 timeout=timeout_seconds,
+             )
+         except asyncio.TimeoutError:
