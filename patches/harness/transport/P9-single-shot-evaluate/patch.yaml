@@ -1,0 +1,21 @@
+id: P9
+title: 'Setup/evaluate transport: one REST post per command'
+family: harness
+category: transport
+status: adopted
+introduced: '2026-11-01'
+flags:
+  ALE_P9: 1 = on
+  ALE_P9_DEFAULT_TIMEOUT_S: default timeout when the caller gives none (3600)
+diffs:
+  default: patch.diff
+depends_on:
+- P8
+conflicts_with: []
+defect: 'Setup and evaluate go through the same client: the REST call is cut at 300 s, the WebSocket fallback
+  re-executes the command, and the driver''s retries repeat it (six concurrent copies of one evaluation
+  were observed). A detached `nohup ... &` launch also blocks because the child inherits the server''s
+  pipe descriptors.'
+fix: One REST post per command, with the caller's timeout plus a margin, for every caller (setup, evaluate,
+  driver); detached launches use `Popen(close_fds=True, start_new_session=True)`.
+evidence: 11/11 unit tests; live launch returns in 0.1 s with exactly one process.
