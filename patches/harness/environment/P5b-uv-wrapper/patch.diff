@@ -1,0 +1,79 @@
+diff --git a/ale_run/orchestration/lifecycle.py b/ale_run/orchestration/lifecycle.py
+index 1908a66..3b7ef0a 100644
+--- a/ale_run/orchestration/lifecycle.py
++++ b/ale_run/orchestration/lifecycle.py
+@@ -23,6 +23,8 @@ import asyncio
+ from dataclasses import asdict, is_dataclass, replace
+ import json
+ import logging
++import os
++import shlex
+ import signal
+ import time
+ import uuid
+@@ -303,6 +305,11 @@ async def run_one_unit(
+             )
+             eval_timeout_s = task_driver.evaluation_timeout_s or _EVAL_TIMEOUT_S
+             await task_driver.setup()
++            # P5: VM provisioning fixes only (no prompt/tool/grader/task changes).
++            # P5b alone (ALE_P5B=1, ALE_P5_VM_PREP=0) runs only the uv wrapper: on the v1.1
++            # image ~/.cache is writable and uv is on PATH, so P5's cache/uv steps are skipped.
++            if (os.environ.get("ALE_P5_VM_PREP") == "1" or os.environ.get("ALE_P5B") == "1") and env.sandbox.is_linux:
++                await _p5_vm_prep(env, writer, task_meta.get("metadata") or {})
+ 
+             # ============================================================
+             # Phase 2 — agent
+@@ -1104,6 +1111,53 @@ async def pull_agent_output(
+         writer.emit_event("output_gather_failed", transport="gcs", error=str(e))
+ 
+ 
++async def _p5_vm_prep(env: ALEEnv, writer: Any, meta: dict[str, Any]) -> None:
++    """P5: make the VM usable for uv-based task runtimes.
++
++    Writable ``$HOME/.cache``, executable ``software/*``, ``uv`` on PATH, and
++    ``output/`` present (the task wrapper keeps UV_PROJECT_ENVIRONMENT there).
++    """
++    sw = shlex.quote(str(meta.get("software_dir") or ""))
++    out = shlex.quote(str(meta.get("remote_output_dir") or ""))
++    p5b = "1" if os.environ.get("ALE_P5B") == "1" else "0"  # P5b: uv wrapper (separate patch)
++    p5 = "1" if os.environ.get("ALE_P5_VM_PREP") == "1" else "0"
++    script = f"""
++SUDO=""; [ "$(id -u)" = 0 ] || SUDO="sudo -n"
++if [ "{p5}" = 1 ]; then
++mkdir -p "$HOME/.cache" 2>/dev/null || $SUDO mkdir -p "$HOME/.cache"
++$SUDO chown -R "$(id -u):$(id -g)" "$HOME/.cache" 2>/dev/null; chmod -R u+rwX "$HOME/.cache"
++[ -n {sw} ] && {{ chmod +x {sw}/* 2>/dev/null || $SUDO chmod +x {sw}/*; }}
++[ -n {out} ] && mkdir -p {out}
++if ! command -v uv >/dev/null 2>&1; then
++  for p in /root/.local/bin/uv /root/.cargo/bin/uv "$HOME/.local/bin/uv" "$HOME/.cargo/bin/uv" /opt/uv/uv /usr/local/lib/uv/uv; do
++    [ -x "$p" ] && {{ ln -sf "$p" /usr/local/bin/uv 2>/dev/null || $SUDO ln -sf "$p" /usr/local/bin/uv; }} && break
++  done
++fi
++fi  # end P5 cache/software/uv steps
++# P5b uv wrapper: default UV_PROJECT_ENVIRONMENT / UV_CACHE_DIR under output/ (exec shells don't persist env)
++UVBIN="$(command -v uv)"
++if [ "{p5b}" = 1 ] && [ -n "$UVBIN" ] && [ -n {out} ] && ! grep -q ALE_P5_UV_WRAPPER "$UVBIN" 2>/dev/null; then
++  mv "$UVBIN" "$UVBIN.real" 2>/dev/null || $SUDO mv "$UVBIN" "$UVBIN.real"
++  cat > /tmp/uvwrap <<WRAP
++#!/bin/sh
++# ALE_P5_UV_WRAPPER
++: "\${{UV_PROJECT_ENVIRONMENT:={out}/.uv_project_env}}"
++: "\${{UV_CACHE_DIR:={out}/.uv_cache}}"
++export UV_PROJECT_ENVIRONMENT UV_CACHE_DIR
++exec "$UVBIN.real" "\$@"
++WRAP
++  {{ install -m 755 /tmp/uvwrap "$UVBIN" 2>/dev/null || $SUDO install -m 755 /tmp/uvwrap "$UVBIN"; }}
++fi
++echo "user=$(id -un) home=$HOME uv=$(command -v uv) uv_wrapped=$(grep -c ALE_P5_UV_WRAPPER "$(command -v uv)") cache_writable=$([ -w "$HOME/.cache" ] && echo yes || echo no)"
++ls -l {sw}
++"""
++    res = await env.sandbox.run_command(f"bash -c {shlex.quote(script)}", timeout=120)
++    logger.info("P5 vm prep rc=%s stdout=%s stderr=%s",
++                res.returncode, (res.stdout or "").strip(), (res.stderr or "").strip())
++    writer.emit_event("p5_vm_prep", returncode=res.returncode,
++                      stdout=(res.stdout or "")[-2000:], stderr=(res.stderr or "")[-2000:])
++
++
+ async def stage_reference(
+     *,
+     env: ALEEnv,

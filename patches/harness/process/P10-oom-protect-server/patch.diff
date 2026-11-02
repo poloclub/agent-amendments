@@ -1,0 +1,118 @@
+diff --git a/ale_run/agents/ale_claw/harness/tools/tools_shell.py b/ale_run/agents/ale_claw/harness/tools/tools_shell.py
+index ed7e4e1..22b8d8a 100644
+--- a/ale_run/agents/ale_claw/harness/tools/tools_shell.py
++++ b/ale_run/agents/ale_claw/harness/tools/tools_shell.py
+@@ -136,6 +136,24 @@ _P4_MAX_TIMEOUT_SECONDS = 7200
+ async def _p4_run_command(interface, command: str, timeout_s: int):
+     import aiohttp
+     from types import SimpleNamespace
++    try:
++        from core.http import cua_version_headers  # type: ignore
++        extra = cua_version_headers()
++    except Exception:
++        extra = {}
++    rest_uri = getattr(interface, "rest_uri", None)
++    if not rest_uri:  # unknown interface: fall back to upstream path
++        return await interface.run_command(command)
++    headers = {"Content-Type": "application/json", **extra}
++    if getattr(interface, "api_key", None):
++        headers["X-API-Key"] = interface.api_key
++    if getattr(interface, "vm_name", None):
++        headers["X-Container-Name"] = interface.vm_name
++    try:
++        from ale_run.p9_transport import p10_wrap as _p10_wrap
++        command = _p10_wrap(command)  # P10: agent exec runs at default oom_score_adj
++    except Exception:  # noqa: BLE001
++        pass
+     payload = {"command": "run_command", "params": {"command": command}}
+     to = aiohttp.ClientTimeout(total=timeout_s + 30)
+     async with aiohttp.ClientSession(timeout=to) as sess:
+diff --git a/ale_run/environments/providers/docker.py b/ale_run/environments/providers/docker.py
+index 8952101..7e1dbb6 100644
+--- a/ale_run/environments/providers/docker.py
++++ b/ale_run/environments/providers/docker.py
+@@ -18,6 +18,7 @@ import asyncio
+ import hashlib
+ import json
+ import logging
++import os
+ import random
+ import re
+ import time
+@@ -319,6 +320,11 @@ class DockerProvider(Provider):
+             or (f"{spec.memory_gb}g" if spec.memory_gb else "")
+             or (f"{shape.memory_gb}g" if shape else "")
+         )
++        if os.environ.get("ALE_P10") == "1":
++            # P10: container processes (cua computer-server, X) start at
++            # oom_score_adj -1000; commands the server runs reset themselves to 0
++            # (p9_transport.p10_wrap), so agent/task processes stay OOM candidates.
++            run_args.extend(["--oom-score-adj", "-1000"])
+         if cpus and cpus > 0:
+             run_args.extend(["--cpus", str(cpus)])
+         if memory:
+diff --git a/ale_run/orchestration/lifecycle.py b/ale_run/orchestration/lifecycle.py
+index 3b7ef0a..0581d13 100644
+--- a/ale_run/orchestration/lifecycle.py
++++ b/ale_run/orchestration/lifecycle.py
+@@ -306,6 +306,9 @@ async def run_one_unit(
+             eval_timeout_s = task_driver.evaluation_timeout_s or _EVAL_TIMEOUT_S
+             await task_driver.setup()
+             # P5: VM provisioning fixes only (no prompt/tool/grader/task changes).
++            # P10: protect the cua computer-server (control plane) from the OOM killer.
++            if os.environ.get("ALE_P10") == "1" and env.sandbox.is_linux:
++                await _p10_protect_server(env, writer)
+             # P5b alone (ALE_P5B=1, ALE_P5_VM_PREP=0) runs only the uv wrapper: on the v1.1
+             # image ~/.cache is writable and uv is on PATH, so P5's cache/uv steps are skipped.
+             if (os.environ.get("ALE_P5_VM_PREP") == "1" or os.environ.get("ALE_P5B") == "1") and env.sandbox.is_linux:
+@@ -1111,6 +1114,25 @@ async def pull_agent_output(
+         writer.emit_event("output_gather_failed", transport="gcs", error=str(e))
+ 
+ 
++async def _p10_protect_server(env: ALEEnv, writer: Any) -> None:
++    """P10: verify the cua computer-server runs at oom_score_adj -1000 (set by the
++    docker provider via --oom-score-adj; mirrors v1.1's supervisor isolation) and
++    that a server-run command resets itself to 0."""
++    cid = getattr(env.sandbox, "id", None)
++    script = "for p in $(pgrep -f 'python -m computer_server'); do echo server:$p:$(cat /proc/$p/oom_score_adj); done"
++    proc = await asyncio.create_subprocess_exec(
++        "docker", "exec", str(cid), "sh", "-c", script,
++        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
++    )
++    out, err = await proc.communicate()
++    from ..p9_transport import p10_wrap
++    child = await env.sandbox.run_command(p10_wrap("cat /proc/self/oom_score_adj"), timeout=30)
++    logger.info("P10 oom_score_adj %s agent_cmd=%s", out.decode(errors="replace").strip(),
++                (child.stdout or "").strip())
++    writer.emit_event("p10_protect_server", stdout=out.decode(errors="replace")[-500:],
++                      agent_cmd_adj=(child.stdout or "").strip())
++
++
+ async def _p5_vm_prep(env: ALEEnv, writer: Any, meta: dict[str, Any]) -> None:
+     """P5: make the VM usable for uv-based task runtimes.
+ 
+diff --git a/ale_run/p9_transport.py b/ale_run/p9_transport.py
+index e1f5e79..1d365f1 100644
+--- a/ale_run/p9_transport.py
++++ b/ale_run/p9_transport.py
+@@ -31,6 +31,20 @@ def enabled() -> bool:
+     return os.environ.get("ALE_P9") == "1"
+ 
+ 
++# P10 (ALE_P10=1): the cua computer-server is set to oom_score_adj -1000 at
++# provisioning (lifecycle). oom_score_adj is inherited by children, so every
++# command the server runs first resets ITS OWN shell to 0 (raising one's own
++# value needs no privilege). Agent/task processes stay at the default and remain
++# the OOM killer's candidates; the server (tools, staging, grading) survives.
++P10_PREFIX = "echo 0 > /proc/self/oom_score_adj 2>/dev/null; "
++
++
++def p10_wrap(command: str) -> str:
++    if os.environ.get("ALE_P10") == "1" and not command.startswith(P10_PREFIX):
++        return P10_PREFIX + command
++    return command
++
++
+ class P9TransportError(RuntimeError):
+     """REST run_command failed; the command was NOT re-sent (it may or may not have run)."""
+ 
