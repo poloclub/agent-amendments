@@ -1,0 +1,18 @@
+id: P10
+title: Keep the computer-server out of the OOM killer's reach
+family: harness
+category: process
+status: adopted
+introduced: '2026-11-02'
+flags:
+  ALE_P10: 1 = on
+diffs:
+  default: patch.diff
+depends_on:
+- P9
+conflicts_with: []
+defect: When the agent's own jobs exhaust container memory, the OOM killer can take the computer-server,
+  the agent loop crashes and the run cannot be graded.
+fix: Create the container with `--oom-score-adj -1000` (Docker drops CAP_SYS_RESOURCE, so it must be set
+  at creation) and reset every agent or task command to 0, so agent processes stay the OOM candidates.
+evidence: 'Live test: a memory hog was OOM-killed while the server survived and staging still worked.'
