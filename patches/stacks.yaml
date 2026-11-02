@@ -5,7 +5,11 @@ stacks:
   U:
     description: Unpatched baseline - the routing fix, plus P60 (host-side grading safety, every arm).
     add: [R]
+  U_p11:
+    description: U with the P11 client timeout only (the recorded QEMU unpatched arm).
+    extends: U
+    add: [P11]
   P:
     description: Harness patches.
     extends: U
-    add: [P3, P2, P4, P5b, P6, P7, P8, P9, P10]
+    add: [P3, P2, P4, P5b, P6, P7, P8, P9, P10, P11]
