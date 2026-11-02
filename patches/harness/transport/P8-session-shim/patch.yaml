@@ -1,0 +1,17 @@
+id: P8
+title: 'Session shim: run_command(timeout=...) with .returncode'
+family: harness
+category: transport
+status: adopted
+introduced: '2026-11-01'
+flags:
+  ALE_P8: 1 = on
+diffs:
+  default: patch.diff
+depends_on: []
+conflicts_with: []
+defect: Task setup and grading call `session.run_command(cmd, timeout=...)` and read `.returncode`; the
+  installed client rejects `timeout` and returns a dict. v1.1 tasks catch the TypeError and retry without
+  the timeout.
+fix: Wrap the session so `run_command` accepts `timeout` and returns an object with `returncode`, `stdout`
+  and `stderr`. On v1.1 this only enforces the timeout.
