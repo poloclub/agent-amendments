@@ -1,0 +1,47 @@
+diff --git a/ale_run/agents/ale_claw/harness/agent_loop_helpers.py b/ale_run/agents/ale_claw/harness/agent_loop_helpers.py
+index b98c826..4e4ac97 100644
+--- a/ale_run/agents/ale_claw/harness/agent_loop_helpers.py
++++ b/ale_run/agents/ale_claw/harness/agent_loop_helpers.py
+@@ -9,6 +9,7 @@ agent_loop.py to keep the orchestrator class focused.
+ from __future__ import annotations
+ 
+ import base64 as _base64
++import os
+ import re
+ from typing import TYPE_CHECKING, Any, Dict, List
+ 
+@@ -86,6 +87,19 @@ _DONE_LINE_RE = re.compile(
+ )
+ 
+ 
++# P7 (ALE_P7=1): DONE must be the whole line (optionally ": summary"); a reply
++# that also carries tool calls is never terminal.
++_DONE_LINE_RE_P7 = re.compile(r"^\s*\**DONE\**\s*(?::\s*(.*))?$", re.IGNORECASE)
++_TOOL_CALL_ITEM_TYPES = frozenset({"function_call", "computer_call", "tool_call", "custom_tool_call"})
++
++
++def _has_tool_calls(output: List[Dict[str, Any]]) -> bool:
++    return any(
++        isinstance(it, dict) and (it.get("type") in _TOOL_CALL_ITEM_TYPES or it.get("tool_calls"))
++        for it in output
++    )
++
++
+ def has_done_signal(output: List[Dict[str, Any]]) -> bool:
+     """Return True if the assistant output contains the DONE completion signal.
+ 
+@@ -97,8 +111,13 @@ def has_done_signal(output: List[Dict[str, Any]]) -> bool:
+     followed by `: <summary>`) — incidental mentions like "JOB DONE" inside
+     a sentence do NOT terminate the run.
+     """
++    p7 = os.environ.get("ALE_P7") == "1"
++    line_re = _DONE_LINE_RE_P7 if p7 else _DONE_LINE_RE
++    if p7 and _has_tool_calls(output):
++        return False
++
+     def _line_matches(text: str) -> bool:
+-        return any(_DONE_LINE_RE.match(line) for line in text.splitlines())
++        return any(line_re.match(line) for line in text.splitlines())
+ 
+     for item in output:
+         if item.get("type") != "message":

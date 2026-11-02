@@ -1,0 +1,16 @@
+id: P7
+title: Only an exact DONE line ends the run
+family: harness
+category: process
+status: adopted
+introduced: '2026-11-01'
+flags:
+  ALE_P7: 1 = on
+diffs:
+  default: patch.diff
+depends_on: []
+conflicts_with: []
+defect: The completion regex matches text such as "Done in 55s", and a DONE sent in the same turn as tool
+  calls ends the run before those calls take effect.
+fix: 'DONE must be the whole line (optionally `DONE: summary`), and a turn that carries tool calls
+  continues the run.'
