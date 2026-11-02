@@ -1,0 +1,19 @@
+id: P5b
+title: uv wrapper keeps project environments and caches under output/
+family: harness
+category: environment
+status: adopted
+introduced: '2026-11-01'
+flags:
+  ALE_P5B: 1 = on
+  ALE_P5_VM_PREP: 1 = also run the cache/PATH provisioning of P5 (off in every arm)
+diffs:
+  default: patch.diff
+depends_on: []
+conflicts_with: []
+defect: '`uv sync --project input/...` writes into the read-only input directory, and exec shells do not
+  persist environment variables.'
+fix: Install a `uv` wrapper at the same path that defaults `UV_PROJECT_ENVIRONMENT` and `UV_CACHE_DIR`
+  under `output/`. The older P5 cache/PATH steps stay behind `ALE_P5_VM_PREP` (not needed on the v1.1
+  image).
+evidence: Active in every patched arm; no score effect has been shown.
