@@ -1,0 +1,20 @@
+diff --git a/ale_run/agents/ale_claw/harness/model/unified_loop.py b/ale_run/agents/ale_claw/harness/model/unified_loop.py
+index 56d4111..3edd7dc 100644
+--- a/ale_run/agents/ale_claw/harness/model/unified_loop.py
++++ b/ale_run/agents/ale_claw/harness/model/unified_loop.py
+@@ -629,6 +629,15 @@ class UnifiedAgentConfig(AsyncAgentConfig):
+             if not k.startswith("_") and v is not None:
+                 api_kwargs[k] = v
+ 
++        # P11 (ALE_P11=1): explicit main-loop request timeout. Without one,
++        # litellm's OpenAI client inherits the SDK default of 600 s; a model at
++        # high reasoning effort can legitimately generate 30-40k tokens (~10-13
++        # min at ~50 tok/s), so the client timed out, retried and regenerated the
++        # whole turn, then failed the run. Only the client wait budget changes.
++        import os as _os
++        if _os.environ.get("ALE_P11") == "1" and "timeout" not in api_kwargs:
++            api_kwargs["timeout"] = float(_os.environ.get("ALE_P11_LLM_TIMEOUT_S", "3600"))
++
+         # Call API start hook
+         if _on_api_start:
+             await _on_api_start(api_kwargs)

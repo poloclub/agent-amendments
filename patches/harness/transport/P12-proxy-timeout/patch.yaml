@@ -1,0 +1,16 @@
+id: P12
+title: 'Logging proxy: 4000 s upstream timeout, errors logged, single delivery'
+family: harness
+category: transport
+status: infrastructure
+introduced: '2026-11-02'
+flags:
+  ALE_P12: 1 = marker that traffic goes through the proxy
+diffs: {}
+depends_on: []
+conflicts_with: []
+defect: The logging proxy in front of the model server capped upstream calls at 1800 s, shorter than P11's
+  client budget, and dropped upstream exceptions unlogged.
+fix: 'Upstream timeout 4000 s, every error logged with a 504 to the client, no re-send. Runs outside the
+  harness: `ale-amend proxy`.'
+module: ale_amend.models.proxy

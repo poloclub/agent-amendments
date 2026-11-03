@@ -1,0 +1,18 @@
+id: P11
+title: 3600 s LLM client timeout
+family: harness
+category: model_server
+status: adopted
+introduced: '2026-11-02'
+flags:
+  ALE_P11: 1 = on
+  ALE_P11_LLM_TIMEOUT_S: timeout in seconds (3600)
+diffs:
+  default: patch.diff
+depends_on: []
+conflicts_with: []
+defect: litellm's OpenAI client inherits the SDK's 600 s request timeout. Long high-effort replies from
+  a local server (30-40K tokens at ~50 tok/s) are abandoned and regenerated, and after three retries the
+  loop dies.
+fix: Pass `timeout=3600` to the main-loop completion call when none is set. Prompt, `max_tokens` and retries
+  are unchanged.

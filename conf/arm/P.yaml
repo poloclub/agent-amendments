@@ -1,0 +1,21 @@
+# P: harness patches (transport, process control, model-server compatibility).
+# Flag set as recorded for the patched-only runs; P5 VM prep and P6 stay off,
+# as in every reported arm.
+name: P
+label: P
+variant: ${.name}     # run-directory name; ablations append -no<patch>
+stack: P
+description: Harness patches P2-P12 on the P stack.
+env:
+  ALE_P2: "1"         # helper calls drop reasoning_effort on OpenAI-compatible servers
+  ALE_P3_STRAP: "1"   # model-server capability probe; aborts before the VM on a mismatch
+  ALE_P4: "1"         # exec honours the requested timeout; one REST post, no re-send
+  ALE_P5_VM_PREP: "0" # P5 cache/PATH provisioning: not needed on the v1.1 image
+  ALE_P5B: "1"        # uv wrapper keeps project envs and caches under output/
+  ALE_P6: "0"         # set_thinking_level tool: ported, off
+  ALE_P7: "1"         # only an exact DONE line, in a turn without tool calls, ends the run
+  ALE_P8: "1"         # session shim: run_command(timeout=...) with .returncode
+  ALE_P9: "1"         # setup/evaluate transport: one REST post per command
+  ALE_P10: "1"        # computer-server protected from the OOM killer
+  ALE_P11: "1"        # 3600 s LLM client timeout
+  ALE_P12: "1"        # marker: model traffic goes through the P12 proxy (models/proxy.py)
