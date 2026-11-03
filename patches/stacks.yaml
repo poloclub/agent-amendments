@@ -13,3 +13,7 @@ stacks:
     description: Harness patches.
     extends: U
     add: [P3, P2, P4, P5b, P6, P7, P8, P9, P10, P11, P12]
+  full:
+    description: P + contract layer + checker (the P+CL+B tree). P14 is present under its earlier flag name.
+    extends: P
+    add: [P14]

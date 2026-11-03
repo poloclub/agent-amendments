@@ -1,0 +1,18 @@
+id: P14
+title: 'Compaction summaries: thinking off, empty reply is a failure'
+family: harness
+category: context
+status: experimental
+introduced: '2026-11-03'
+flags:
+  ALE_P13: 1 = on (the guard's name at the time)
+diffs:
+  full: patch.full.diff
+depends_on: []
+conflicts_with: []
+defect: Compaction summaries came back empty (497 of 611 calls) because the summarizer inherited the main
+  thinking level with `max_tokens=2048` and spent the budget thinking; an empty reply was accepted as
+  "No prior history.", which dropped the task prompt.
+fix: Compaction thinking defaults to off unless configured; an empty summary is a failed attempt (retry,
+  then the tier fallback); a truncated summary is logged.
+evidence: 'Every P+CL+B launcher sets ALE_P13=0: the guard is present but off.'
