@@ -1,0 +1,270 @@
+diff --git a/ale_run/orchestration/lifecycle.py b/ale_run/orchestration/lifecycle.py
+index 0581d13..e9547eb 100644
+--- a/ale_run/orchestration/lifecycle.py
++++ b/ale_run/orchestration/lifecycle.py
+@@ -318,6 +318,13 @@ async def run_one_unit(
+             # Phase 2 — agent
+             # ============================================================
+             env.set_phase("agent_run")
++            # P13 (ALE_P13=1): host-side snapshot of pre-agent PIDs (image services +
++            # server) so a later wedge recovery kills only agent-era processes.
++            _p13_rep: dict | None = None
++            if os.environ.get("ALE_P13") == "1":
++                from .. import p13_recover as _p13
++                env._p13_keep = await _p13.snapshot(str(getattr(env.sandbox, "id", "")))
++                env._p13_gather_error = None
+             agent_name = getattr(config, "name", "agent")
+             host_artifacts_dir = writer.run_dir / "origin_log" / agent_name
+             host_artifacts_dir.mkdir(parents=True, exist_ok=True)
+@@ -516,16 +523,59 @@ async def run_one_unit(
+                 run_id=writer.run_id, task_id=unit.task_path, writer=writer,
+                 run_dir=writer.run_dir,
+             )
++            # P13: gather failed AND the server does not answer -> recover once, retry gather once.
++            if os.environ.get("ALE_P13") == "1":
++                from .. import p13_recover as _p13
++                _gerr = getattr(env, "_p13_gather_error", None)
++                if _p13.wedge_candidate(_gerr) and not await _p13.probe(env.sandbox.run_command):
++                    _p13_rep = await _p13.recover(str(env.sandbox.id), getattr(env, "_p13_keep", []),
++                                                  env.sandbox.run_command, trigger=f"gather: {_gerr}"[:300])
++                    writer.emit_event("p13_recover", **{k: v for k, v in _p13_rep.items() if k != "killed_cmds"})
++                    if _p13_rep["probe_ok"]:
++                        env._p13_gather_error = None
++                        await pull_agent_output(
++                            env=env, provider=provider, artifacts=artifacts, task_meta=task_meta,
++                            run_id=writer.run_id, task_id=unit.task_path, writer=writer,
++                            run_dir=writer.run_dir,
++                        )
++                    _p13_rep["gather_retry_ok"] = _p13_rep["probe_ok"] and env._p13_gather_error is None
+ 
+             # 3b. STAGING_EVAL (simprun runner.py:_phase3_evaluate second half)
+             #     Pull reference data from GCS to the env if the task needs
+             #     it for scoring. Backends explicitly report missing
+             #     reference data; real staging errors abort evaluation.
+             env.set_phase("stage_reference")
+-            await stage_reference(
+-                env=env, provider=provider, artifacts=artifacts, task_meta=task_meta,
+-                run_id=writer.run_id, task_id=unit.task_path, writer=writer,
+-            )
++            try:
++                await stage_reference(
++                    env=env, provider=provider, artifacts=artifacts, task_meta=task_meta,
++                    run_id=writer.run_id, task_id=unit.task_path, writer=writer,
++                )
++            except Exception as _se:
++                # P13: staging failed AND the server does not answer -> (recover if not yet
++                # done) and retry stage_reference exactly once; otherwise re-raise unchanged.
++                if os.environ.get("ALE_P13") != "1":
++                    raise
++                from .. import p13_recover as _p13
++                if not _p13.wedge_candidate(str(_se)) or await _p13.probe(env.sandbox.run_command):
++                    raise
++                if _p13_rep is None or not _p13_rep.get("probe_ok"):
++                    _p13_rep = await _p13.recover(str(env.sandbox.id), getattr(env, "_p13_keep", []),
++                                                  env.sandbox.run_command, trigger=f"stage_reference: {_se}"[:300])
++                    writer.emit_event("p13_recover", **{k: v for k, v in _p13_rep.items() if k != "killed_cmds"})
++                if not _p13_rep.get("probe_ok"):
++                    _p13_rep["stage_retry_ok"] = False
++                    _p13.write_receipt(writer.run_dir, _p13_rep)
++                    raise
++                try:
++                    await stage_reference(
++                        env=env, provider=provider, artifacts=artifacts, task_meta=task_meta,
++                        run_id=writer.run_id, task_id=unit.task_path, writer=writer,
++                    )
++                    _p13_rep["stage_retry_ok"] = True
++                except Exception:
++                    _p13_rep["stage_retry_ok"] = False
++                    _p13.write_receipt(writer.run_dir, _p13_rep)
++                    raise
+ 
+             # 3c. RUNNING_EVAL. Raw eval output is funnelled into
+             #     eval_result.json + run.json + trajectory.json — there is
+@@ -567,6 +617,9 @@ async def run_one_unit(
+                 eval_error = err_dict(e)
+                 logger.exception("evaluate raised for %s", unit.slug)
+ 
++            if os.environ.get("ALE_P13") == "1":  # P13 receipt (host-side file only)
++                from .. import p13_recover as _p13
++                _p13.write_receipt(writer.run_dir, _p13_rep or {"fired": False})
+             # ============================================================
+             # Trajectory finalize via deployer.parse_artifacts (LOG_SPEC §5)
+             # ============================================================
+@@ -1058,6 +1111,7 @@ async def pull_agent_output(
+         except Exception as e:
+             logger.warning("pull_to_host failed (best-effort): %s", e)
+             writer.emit_event("output_gather_failed", transport="local", error=str(e))
++            env._p13_gather_error = str(e)  # P13: read by the post-gather wedge check
+         return
+ 
+     # s3:// case
+diff --git a/ale_run/p13_recover.py b/ale_run/p13_recover.py
+new file mode 100644
+index 0000000..ab1fb83
+--- /dev/null
++++ b/ale_run/p13_recover.py
+@@ -0,0 +1,164 @@
++"""P13 (ALE_P13=1): recover a VM wedged by the agent's leftover processes, then retry
++post-agent gather / stage_reference exactly once.
++
++Observed defect (glm_lake_calibration s2, amber_three_stage_mmgbsa s3, 2026-11-03):
++the agent's own workload (background jobs that outlive an exec timeout) exhausts the
++container's 15 GB cgroup (OOMKilled=true on amber). P10 keeps the cua computer-server
++alive, but under sustained memory pressure it stops answering, so after the agent
++ends the output pull fails ("transport error") and stage_reference fails, and the
++run is never evaluated (score null).
++
++P13 acts ONLY after the agent has finished, and ONLY when a post-agent step failed
++AND a trivial probe through the server also fails (VM unresponsive). It then:
++  1. from the host, `docker exec -u root` (bypasses the wedged server) kills every
++     process that did not exist before the agent started, except PID 1, the
++     computer-server and its ancestors (the pre-agent snapshot preserves the image's
++     own services: X server, window manager, etc.);
++  2. waits for cgroup memory to drop;
++  3. confirms the server answers a trivial command;
++  4. lets the caller retry gather / stage_reference exactly once.
++It never changes the machine shape (no limit/CPU change), never touches healthy
++runs, and records what it did in <run_dir>/p13.json and a `p13_recover` event.
++Task, prompt and grader code are untouched.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import json
++import logging
++import os
++import time
++from typing import Any, Awaitable, Callable
++
++logger = logging.getLogger(__name__)
++
++
++def enabled() -> bool:
++    return os.environ.get("ALE_P13") == "1"
++
++
++_SNAPSHOT_PY = "import os;print(','.join(d for d in os.listdir('/proc') if d.isdigit()))"
++
++_KILL_PY = r'''
++import os, signal, sys, json
++keep = set(int(x) for x in sys.argv[1].split(",") if x)
++me = os.getpid()
++def ppid(p):
++    try:
++        for l in open("/proc/%d/status" % p):
++            if l.startswith("PPid:"):
++                return int(l.split()[1])
++    except Exception:
++        pass
++    return 0
++def cmd(p):
++    try:
++        return open("/proc/%d/cmdline" % p, "rb").read().replace(b"\0", b" ").decode(errors="replace").strip()
++    except Exception:
++        return ""
++pids = [int(d) for d in os.listdir("/proc") if d.isdigit()]
++protect = {1, me}
++q = me
++while q > 1:
++    q = ppid(q); protect.add(q)
++servers = [p for p in pids if "computer_server" in cmd(p)]
++for p in servers:
++    q = p
++    while q > 1:
++        protect.add(q); q = ppid(q)
++victims = [p for p in pids if p not in protect and p not in keep]
++killed, cmds = 0, []
++for p in victims:
++    c = cmd(p)
++    try:
++        os.kill(p, signal.SIGKILL); killed += 1; cmds.append(c[:100])
++    except Exception:
++        pass
++print(json.dumps({"killed": killed, "servers": servers, "cmds": cmds[:25]}))
++'''
++
++
++async def _docker(*args: str, timeout: float = 120) -> tuple[int, str, str]:
++    proc = await asyncio.create_subprocess_exec(
++        "docker", *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
++    try:
++        out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
++    except asyncio.TimeoutError:
++        proc.kill()
++        return -1, "", "docker command timed out"
++    return proc.returncode, out.decode(errors="replace"), err.decode(errors="replace")
++
++
++async def snapshot(cid: str) -> list[int]:
++    """PIDs alive before the agent starts (image services + server). Host-side, read-only."""
++    rc, out, err = await _docker("exec", "-u", "root", cid, "python3", "-c", _SNAPSHOT_PY, timeout=60)
++    if rc != 0:
++        logger.warning("P13 snapshot failed rc=%s: %s", rc, err.strip()[:200])
++        return []
++    return sorted(int(x) for x in out.strip().split(",") if x)
++
++
++async def mem_bytes(cid: str) -> int | None:
++    rc, out, _ = await _docker("exec", "-u", "root", cid, "cat", "/sys/fs/cgroup/memory.current", timeout=60)
++    try:
++        return int(out.strip()) if rc == 0 else None
++    except ValueError:
++        return None
++
++
++async def probe(run_command: Callable[..., Awaitable[Any]], timeout: float = 30) -> bool:
++    """True when the server answers a trivial command within `timeout`."""
++    try:
++        r = await asyncio.wait_for(run_command("echo p13-alive", timeout=timeout), timeout=timeout + 15)
++        return "p13-alive" in (getattr(r, "stdout", "") or "")
++    except Exception as e:  # noqa: BLE001
++        logger.info("P13 probe failed: %s: %s", type(e).__name__, e)
++        return False
++
++
++async def recover(cid: str, keep: list[int], run_command: Callable[..., Awaitable[Any]],
++                  trigger: str, settle_s: float = 60) -> dict:
++    t0 = time.time()
++    before = await mem_bytes(cid)
++    rc, out, err = await _docker("exec", "-u", "root", cid, "python3", "-c", _KILL_PY,
++                                 ",".join(str(p) for p in keep), timeout=120)
++    try:
++        info = json.loads(out.strip().splitlines()[-1]) if rc == 0 and out.strip() else {}
++    except (ValueError, IndexError):
++        info = {}
++    after = before
++    deadline = time.time() + settle_s
++    while time.time() < deadline:
++        await asyncio.sleep(3)
++        after = await mem_bytes(cid)
++        if before is None or after is None or after < 0.8 * before:
++            break
++    ok = await probe(run_command)
++    rep = {
++        "fired": True, "trigger": trigger,
++        "killed_pids": info.get("killed", 0), "killed_cmds": info.get("cmds", []),
++        "server_pids": info.get("servers", []), "kept_pre_agent_pids": len(keep),
++        "mem_before": before, "mem_after": after, "probe_ok": ok,
++        "kill_rc": rc, "kill_err": err.strip()[:300], "elapsed_s": round(time.time() - t0, 1),
++    }
++    logger.warning("P13 recovery (%s): killed=%s mem %s -> %s probe_ok=%s",
++                   trigger, rep["killed_pids"], before, after, ok)
++    return rep
++
++
++def wedge_candidate(err: str | None) -> bool:
++    """A post-agent failure that MAY be an unresponsive VM (confirmed by a probe)."""
++    if not err:
++        return False
++    e = err.lower()
++    return any(k in e for k in ("transport error", "timed out", "timeout", "p9 rest run_command failed",
++                                "could not determine task-data user/group", "connection"))
++
++
++def write_receipt(run_dir: Any, rep: dict) -> None:
++    try:
++        with open(os.path.join(str(run_dir), "p13.json"), "w") as f:
++            json.dump(rep, f, indent=1)
++    except OSError as e:
++        logger.warning("P13 receipt write failed: %s", e)

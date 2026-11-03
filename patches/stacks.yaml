@@ -17,3 +17,7 @@ stacks:
     description: P + contract layer + checker (the P+CL+B tree). P14 is present under its earlier flag name.
     extends: P
     add: [P14]
+  p14:
+    description: P + VM recovery + compaction summary guard, without the contract layer.
+    extends: P
+    add: [P13]

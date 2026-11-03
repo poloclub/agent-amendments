@@ -1,0 +1,18 @@
+id: P13
+title: Recover a wedged VM, then retry gather/stage once
+family: harness
+category: process
+status: experimental
+introduced: '2026-11-03'
+flags:
+  ALE_P13: 1 = on (in the p14 stack; in the full stack this flag gates the earlier form of P14)
+diffs:
+  p14: patch.diff
+depends_on: []
+conflicts_with: []
+defect: The agent's leftover processes can exhaust the container's memory after it finishes; the computer-server
+  stops answering, the output pull and reference staging fail, and the run is never evaluated.
+fix: 'Only after the agent has finished, and only when a post-agent step failed and a trivial probe also
+  fails: kill every process that did not exist before the agent started (PID snapshot), wait for memory
+  to drop, confirm the server answers, and retry the failed step once. Writes `p13.json`.'
+evidence: 17/17 tests; it never fired in recorded runs.
