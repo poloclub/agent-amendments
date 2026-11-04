@@ -1,0 +1,98 @@
+diff --git a/ale_run/agents/ale_claw/deployer.py b/ale_run/agents/ale_claw/deployer.py
+index 39befd2..6f97470 100644
+--- a/ale_run/agents/ale_claw/deployer.py
++++ b/ale_run/agents/ale_claw/deployer.py
+@@ -346,6 +346,13 @@ class AleClawDeployer(BaseAgentDeployer):
+                                        events_path=work_dir / "contract_layer_events.jsonl")
+                 cl_gate.cl3 = cl_flags["CL3"] or cl_flags["CL3B"] or cl_flags["CL5"]
+                 cl_gate.cl4 = cl_flags["CL4"] or cl_flags["CL4B"]
++                if cl_flags["CL1B"] or cl_flags["CL5"]:
++                    cl_gate.contract_texts = await cl_gate.load_contract_files()
++                if cl_flags["CL1B"]:
++                    for _p, _body in cl_gate.contract_texts:
++                        agent._context_files.append(ContextFile(
++                            path=f"{_p} (public task file named in the prompt; re-attached by the harness)",
++                            content=_body))
+             else:
+                 logger.warning("ale-claw: contract layer requested but no exec tool; gate off")
+         agent._cl_gate = cl_gate
+diff --git a/ale_run/agents/ale_claw/harness/contract_layer.py b/ale_run/agents/ale_claw/harness/contract_layer.py
+index 49b8654..617b794 100644
+--- a/ale_run/agents/ale_claw/harness/contract_layer.py
++++ b/ale_run/agents/ale_claw/harness/contract_layer.py
+@@ -37,6 +37,10 @@ _EXTRA_FILES_RE = re.compile(
+ 
+ _BULLET_NAME_RE = re.compile(r"^\s*(?:[-*]|\d+[.)])\s*`([^`\s]+)`")
+ _OUT_HEADER_RE = re.compile(r"output|deliverable|required|save|write|produce|create", re.IGNORECASE)
++_CONTRACT_NAME_RE = re.compile(
++    r"spec|contract|instruction|task|prompt|requirement|format|schema|brief|readme", re.IGNORECASE)
++_CONTRACT_SKIP_RE = re.compile(r"manifest|lock|pyproject|runtime|^requirements\.txt$", re.IGNORECASE)
++MAX_CONTRACT_FILES = 6
+ 
+ 
+ def extract_contract(prompt: str) -> Dict[str, Any]:
+@@ -99,6 +103,13 @@ def extract_contract(prompt: str) -> Dict[str, Any]:
+                 required.append(p)
+                 evidence[p] = f"{header} {s}"
+ 
++    contract_files = [
++        p for p in found
++        if not any(p == r or p.startswith(r + "/") for r in roots)
++        and os.path.splitext(p)[1].lower() in (".md", ".txt", ".json", ".yaml", ".yml")
++        and _CONTRACT_NAME_RE.search(os.path.basename(p))
++        and not _CONTRACT_SKIP_RE.search(os.path.basename(p))
++    ][:MAX_CONTRACT_FILES]
+ 
+     extra = [ln.strip() for ln in lines if _EXTRA_FILES_RE.search(ln)]
+     rules, rule_evidence = extract_format_rules(lines, required)
+@@ -107,6 +118,7 @@ def extract_contract(prompt: str) -> Dict[str, Any]:
+         "required": required,
+         "evidence": evidence,
+         "extra_file_rules": extra[:3],
++        "contract_files": contract_files,
+         "rules": rules,
+         "rule_evidence": rule_evidence,
+     }
+@@ -356,6 +368,8 @@ class ContractGate:
+         self.cl4_marks = [0.75, 0.90]
+         self.cl4_fired: List[float] = []
+         # B1/B2/B3 switches and hooks, set by the deployer (ALE_CL4B, ALE_CL3B, ALE_CL5).
++        self.prompt = prompt
++        self.contract_texts: List[tuple[str, str]] = []
+         self._log("init", contract=self.contract, wall_s=self.wall_s)
+ 
+     @property
+@@ -405,6 +419,33 @@ class ContractGate:
+         return False, msg
+ 
+ 
++    # ---- CL1b: public contract files re-attached after compaction ----------------
++
++    async def load_contract_files(self, max_bytes: int = 12288) -> List[tuple[str, str]]:
++        """Read the public task files the prompt points to (spec, contract, instructions)."""
++        files = self.contract.get("contract_files") or []
++        if not files:
++            return []
++        sep = "=====CL1B-FILE "
++        cmd = "; ".join(
++            f"if [ -r {shlex.quote(f)} ] && [ -f {shlex.quote(f)} ]; then echo {shlex.quote(sep + f)}; "
++            f"head -c {max_bytes} {shlex.quote(f)}; "
++            f"[ $(stat -c %s {shlex.quote(f)}) -gt {max_bytes} ] && "
++            f"echo && echo '[... truncated by the harness at {max_bytes} bytes; read the file for the rest]'; fi"
++            for f in files
++        ) + "; true"
++        try:
++            res = await self.vm_exec(cmd, CHECK_TIMEOUT_S)
++        except Exception as e:  # noqa: BLE001
++            self._log("cl1b_error", error=f"{type(e).__name__}: {e}"[:300])
++            return []
++        out: List[tuple[str, str]] = []
++        for chunk in (res.get("stdout") or "").split(sep)[1:]:
++            path, _, body = chunk.partition("\n")
++            if body.strip():
++                out.append((path.strip(), body.rstrip()))
++        self._log("cl1b_loaded", files=[(p, len(b)) for p, b in out])
++        return out
+ 
+     # ---- CL4: late checkpoints for missing deliverables ---------------------------
+ 

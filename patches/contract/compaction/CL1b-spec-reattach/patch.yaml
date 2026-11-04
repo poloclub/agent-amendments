@@ -1,0 +1,18 @@
+id: CL1b
+title: Also re-attach the public spec files the prompt names
+family: contract
+category: compaction
+status: adopted
+introduced: '2026-11-04'
+flags:
+  ALE_CL1B: 1 = on
+diffs:
+  default: patch.diff
+depends_on:
+- CL1
+- CL3
+conflicts_with: []
+defect: Prompts often delegate the output contract to a spec file (e.g. `problem_spec.md`) that compaction
+  drops as well.
+fix: Re-attach up to six public spec/contract files named in the prompt, each capped at a 12 KB prefix
+  with a truncation note.
