@@ -1,0 +1,14 @@
+# Config for `ale-amend signals`: extract per-run signal tables from run directories.
+#   ale-amend signals roots=[runs/main_study] out=signals/main_study
+#   ale-amend signals signals=compaction_only roots=[...]
+defaults:
+  - signals: default
+  - _self_
+roots: ???            # list of directories to search for attempts
+out: signals          # SignalStore root (one CSV per signal + schema.json)
+review_sample: 0      # >0: also write a stratified hand-review sample of the compaction causes
+hydra:
+  run:
+    dir: ${out}/.hydra_runs/${now:%Y%m%d-%H%M%S}
+  job:
+    chdir: false
