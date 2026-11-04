@@ -1,0 +1,162 @@
+diff --git a/ale_run/agents/ale_claw/deployer.py b/ale_run/agents/ale_claw/deployer.py
+index 6edde75..39befd2 100644
+--- a/ale_run/agents/ale_claw/deployer.py
++++ b/ale_run/agents/ale_claw/deployer.py
+@@ -345,6 +345,7 @@ class AleClawDeployer(BaseAgentDeployer):
+                 cl_gate = ContractGate(prompt, _cl_vm_exec,
+                                        events_path=work_dir / "contract_layer_events.jsonl")
+                 cl_gate.cl3 = cl_flags["CL3"] or cl_flags["CL3B"] or cl_flags["CL5"]
++                cl_gate.cl4 = cl_flags["CL4"] or cl_flags["CL4B"]
+             else:
+                 logger.warning("ale-claw: contract layer requested but no exec tool; gate off")
+         agent._cl_gate = cl_gate
+diff --git a/ale_run/agents/ale_claw/harness/agent_loop.py b/ale_run/agents/ale_claw/harness/agent_loop.py
+index 85bb34a..735bc13 100644
+--- a/ale_run/agents/ale_claw/harness/agent_loop.py
++++ b/ale_run/agents/ale_claw/harness/agent_loop.py
+@@ -345,11 +345,19 @@ class OpenClawComputerAgent(ComputerAgent):
+                 # freshest user turn heading into the next predict_step.
+                 self._drain_post_delegation(new_items)
+ 
+-                if has_done_signal(result.get("output", [])):
++                if done:
+                     break
+                 if max_turns is not None and turns >= max_turns:
+                     break
+ 
++                # CL4: late checkpoints (75% / 90% of the wall budget) for missing outputs.
++                if self._cl_gate is not None and getattr(self._cl_gate, "cl4", False):
++                    cl4_msg = await self._cl_gate.on_turn_end()
++                    if cl4_msg:
++                        new_items.append({"role": "user", "content": cl4_msg})
++                        self.session_mgr.append_message("user", cl4_msg)
++                        cl_injected = True
++
+                 # === PROACTIVE COMPACTION INJECTION POINT ===
+                 if (
+                     self.overflow_cb.needs_compaction
+diff --git a/ale_run/agents/ale_claw/harness/contract_layer.py b/ale_run/agents/ale_claw/harness/contract_layer.py
+index f3a480b..49b8654 100644
+--- a/ale_run/agents/ale_claw/harness/contract_layer.py
++++ b/ale_run/agents/ale_claw/harness/contract_layer.py
+@@ -349,6 +349,12 @@ class ContractGate:
+         self.since_epoch = since_epoch if since_epoch is not None else time.time()
+         self.rejections = 0
+         self.history: List[Dict[str, Any]] = []
++        # CL4: late checkpoints as fractions of the wall budget, measured from gate creation
++        # (the deployer creates the gate at launch, inside the orchestrator's wait_for).
++        self.t0 = time.monotonic()
++        self.wall_s = float(os.environ.get("ALE_CL_WALL_S", "7200"))
++        self.cl4_marks = [0.75, 0.90]
++        self.cl4_fired: List[float] = []
+         # B1/B2/B3 switches and hooks, set by the deployer (ALE_CL4B, ALE_CL3B, ALE_CL5).
+         self._log("init", contract=self.contract, wall_s=self.wall_s)
+ 
+@@ -400,6 +406,107 @@ class ContractGate:
+ 
+ 
+ 
++    # ---- CL4: late checkpoints for missing deliverables ---------------------------
++
++    async def on_turn_end(self) -> Optional[str]:
++        """At 75% and 90% of the wall budget, report required outputs that still fail."""
++        if not self.active:
++            return None
++        frac = (time.monotonic() - self.t0) / self.wall_s
++        due = [m for m in self.cl4_marks if frac >= m and m not in self.cl4_fired]
++        if not due:
++            return None
++        self.cl4_fired.extend(due)
++        obs = await self.check()
++        if obs is None:
++            return None
++        failing = {p: why for p in self.contract["required"]
++                   if (why := path_problem(obs["paths"].get(p, {})))}
++        remaining_min = max(0.0, (1 - frac) * self.wall_s / 60)
++        if not failing:
++            self._log("cl4_pass", frac=round(frac, 3))
++            return None
++        prev = getattr(self, "_cl4_prev", None)
++        msg = self.render_checkpoint(obs, failing, frac, remaining_min, prev)
++        self._cl4_prev = {"obs": obs, "failing": failing}
++        self._log("cl4_checkpoint", frac=round(frac, 3), failing=failing, message=msg)
++        return msg
++
++    def render_checkpoint(self, obs, failing, frac, remaining_min, prev) -> str:
++        c = self.contract
++        used_min = frac * self.wall_s / 60
++        out: List[str] = []
++        out.append(f"[Harness time check: about {remaining_min:.0f} of {self.wall_s / 60:.0f} minutes remain, "
++                   f"and {len(failing)} required output(s) are not in place]")
++        out.append("")
++        out.append(
++            f"About {used_min:.0f} minutes of the time budget have been used. When the budget ends, the run stops "
++            "and only the files at the paths the task prompt names count. These do not pass a basic check now:"
++        )
++        for p, why in failing.items():
++            out.append(f"- `{p}` {why}.")
++            ev = c["evidence"].get(p)
++            if ev:
++                out.append(f"  The task prompt names it here: \"{ev[:300]}\"")
++            if why != "does not exist":
++                for rl in (c.get("rule_evidence") or {}).get(p, [])[:3]:
++                    out.append(f"  The prompt states its format here: \"{rl[:300]}\"")
++        if prev is not None:
++            still = [p for p in failing if p in prev["failing"]]
++            if still:
++                out.append("")
++                out.append("Still failing since the previous time check: " + ", ".join(f"`{p}`" for p in still) + ".")
++            for r, v in obs["roots"].items():
++                before = {e[0]: e[2] for e in (prev["obs"]["roots"].get(r, {}).get("entries") or [])}
++                now = {e[0]: e[2] for e in (v.get("entries") or [])}
++                added = sorted(set(now) - set(before))
++                resized = sorted(n for n in set(now) & set(before) if now[n] != before[n])
++                if not added and not resized:
++                    out.append(f"Nothing in `{r}` was added or changed size since the previous time check, so the "
++                               "work since then has not reached the output directory.")
++                else:
++                    touched = set(added) | set(resized)
++                    hit = [p for p in failing if p.startswith(r + "/")
++                           and p[len(r) + 1:].split("/")[0] in touched]
++                    out.append(f"Since the previous time check in `{r}`: "
++                               + (("added " + ", ".join(added[:15])) if added else "")
++                               + ("; " if added and resized else "")
++                               + (("changed " + ", ".join(resized[:15])) if resized else "")
++                               + (". " + ", ".join(f"`{p}`" for p in hit) + " was written but still fails the check above."
++                                  if hit else ". None of these is a required path above."))
++        out.append("")
++        for r, v in obs["roots"].items():
++            out.append(f"Currently in `{r}`: {_listing(v)}")
++        changed = obs.get("changed_outside") or []
++        if changed:
++            out.append(
++                f"Files created or changed during this run outside the output directory ({len(changed)}"
++                f"{'+' if len(changed) >= 200 else ''}), newest work may be among them: "
++                + ", ".join(f"`{h}`" for h in changed[-12:]) + (" ..." if len(changed) > 12 else "")
++            )
++        out.append("")
++        out.append("What to do now, in this order:")
++        out.append(
++            "1. Write each missing file now from the work you already have, even if it is not final: combine "
++            "partial results that sit in separate files, or copy your best current candidate from a scratch "
++            "location to the required path."
++        )
++        out.append(
++            "2. Make sure each file covers every item the prompt lists for it (all required keys, rows, ids or "
++            "files) in the format the prompt specifies. For answer fields such as labels, choices or "
++            "classifications, a best-judgment answer is acceptable. Numbers that are supposed to come from a "
++            "computation, simulation or measurement must be values your own work actually produced: do not "
++            "write invented, literature or placeholder values in their place. If such a result does not exist "
++            "yet, say so plainly in your final message."
++        )
++        out.append("3. Then keep improving the results and overwrite the files as they get better.")
++        if c["extra_file_rules"]:
++            out.append("The prompt also says: " + " / ".join(f"\"{r[:200]}\"" for r in c["extra_file_rules"]) + ".")
++        out.append("")
++        out.append("The harness checks only that these paths exist and are well-formed; it does not judge "
++                   "correctness." + (" This is the last time check." if frac >= self.cl4_marks[-1] else ""))
++        return "\n".join(out)
++
+     def render(self, obs: Dict[str, Any], failing: Dict[str, str]) -> str:
+         c = self.contract
+         n_req = len(c["required"])
