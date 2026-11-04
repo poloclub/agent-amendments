@@ -1,0 +1,17 @@
+diff --git a/ale_run/agents/ale_claw/deployer.py b/ale_run/agents/ale_claw/deployer.py
+index b8de7f2..9169f45 100644
+--- a/ale_run/agents/ale_claw/deployer.py
++++ b/ale_run/agents/ale_claw/deployer.py
+@@ -312,7 +312,11 @@ class AleClawDeployer(BaseAgentDeployer):
+             instructions=instructions,
+             use_prompt_caching=True,
+             callbacks=[ToolLoggingCallback()],
+-            context_files=context_files,
++            # CL1 (ALE_CL1=1): the post-compaction refresh also re-attaches the task prompt.
++            context_files=context_files + (
++                [ContextFile(path="TASK.md (original task prompt, verbatim; re-attached by the harness)",
++                             content=prompt)]
++                if os.environ.get("ALE_CL1") == "1" else []),
+             image_retention_mode=cfg.image_retention_mode,
+             auto_screenshot=False,
+             overflow_cb=overflow_cb,
