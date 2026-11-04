@@ -1,0 +1,19 @@
+id: CL3
+title: Bounded DONE gate over the prompt's named outputs
+family: contract
+category: completion
+status: adopted
+introduced: '2026-11-04'
+flags:
+  ALE_CL3: 1 = on
+  ALE_CL_WALL_S: wall budget in seconds (time checks and messages)
+diffs:
+  default: patch.diff
+depends_on: []
+conflicts_with: []
+defect: Runs ended with DONE while outputs the prompt names were missing, empty, malformed, or broke a
+  format rule the prompt itself states.
+fix: At DONE, check each required output path the prompt names (exists, non-empty, JSON parses, stated
+  CSV columns and JSON keys). A failure keeps the run going with one message naming the path, quoting
+  the prompt line and listing what exists; after two rejections the next DONE is accepted. Evidence is
+  the public prompt and the VM file system only.

@@ -1,0 +1,14 @@
+id: CL1
+title: Re-attach the task prompt after every compaction
+family: contract
+category: compaction
+status: adopted
+introduced: '2026-11-02'
+flags:
+  ALE_CL1: 1 = on
+diffs:
+  default: patch.diff
+depends_on: []
+conflicts_with: []
+defect: An empty or lossy compaction summary erases the output paths and rules the prompt stated.
+fix: The post-compaction context refresh re-attaches the original task prompt verbatim as `TASK.md`.

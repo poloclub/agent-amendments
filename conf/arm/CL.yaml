@@ -1,0 +1,16 @@
+# CL: P plus the contract layer (prompt re-attached after compaction, DONE gate,
+# 75%/90% time checks). Runs on the full stack with the checker features off.
+defaults:
+  - P
+  - _self_
+name: CL
+label: CL
+stack: full
+description: P + CL1, CL1b, CL3, CL4.
+env:
+  ALE_P13: "0"        # in the full stack this flag gates the earlier name of P14; off
+  ALE_CL1: "1"        # re-attach the task prompt (TASK.md) in every post-compaction refresh
+  ALE_CL1B: "1"       # also re-attach the public spec files the prompt names (12 KB each)
+  ALE_CL3: "1"        # DONE gate: required outputs exist, are non-empty, parse; at most 2 rejections
+  ALE_CL4: "1"        # time checks at 75% and 90% of the wall clock
+  ALE_CL_WALL_S: "7200"

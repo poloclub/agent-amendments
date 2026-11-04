@@ -1,0 +1,17 @@
+id: CL4
+title: Time checks at 75% and 90% of the wall clock
+family: contract
+category: deadline
+status: adopted
+introduced: '2026-11-04'
+flags:
+  ALE_CL4: 1 = on
+diffs:
+  default: patch.diff
+depends_on:
+- CL3
+conflicts_with: []
+defect: Runs reached the wall with required outputs never written although the work to produce them existed.
+fix: At 75% and 90% of the wall budget, if required outputs are missing or failing, list them and ask
+  the agent to write them from its existing work, with values it computed; the 90% check reports what
+  changed since 75%.

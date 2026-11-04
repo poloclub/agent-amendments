@@ -1,0 +1,576 @@
+diff --git a/ale_run/agents/ale_claw/deployer.py b/ale_run/agents/ale_claw/deployer.py
+index 9169f45..6edde75 100644
+--- a/ale_run/agents/ale_claw/deployer.py
++++ b/ale_run/agents/ale_claw/deployer.py
+@@ -331,6 +331,24 @@ class AleClawDeployer(BaseAgentDeployer):
+         )
+         if p6_tool is not None:
+             p6_tool.agent = agent
++        # Contract layer: CL3 (DONE gate), CL4 (late checkpoints), CL1b (public contract
++        # files re-attached after compaction) share one gate over the prompt's named outputs.
++        cl_flags = {k: os.environ.get(f"ALE_{k}") == "1"
++                    for k in ("CL1", "CL1B", "CL3", "CL4", "CL4B", "CL3B", "CL5")}
++        cl_gate = None
++        if any(cl_flags.values()):
++            from .harness.contract_layer import ContractGate
++            _exec_tool = next((t for t in tools if getattr(t, "name", "") == "exec"), None)
++            if _exec_tool is not None:
++                async def _cl_vm_exec(cmd: str, timeout_s: int) -> dict:
++                    return await _exec_tool._execute(cmd, None, timeout_s)
++                cl_gate = ContractGate(prompt, _cl_vm_exec,
++                                       events_path=work_dir / "contract_layer_events.jsonl")
++                cl_gate.cl3 = cl_flags["CL3"] or cl_flags["CL3B"] or cl_flags["CL5"]
++            else:
++                logger.warning("ale-claw: contract layer requested but no exec tool; gate off")
++        agent._cl_gate = cl_gate
++        logger.info("ale-claw: contract layer %s", " ".join(f"{k}={int(v)}" for k, v in cl_flags.items()))
+ 
+         # ---- 9. Cross-run replay (always empty v1) ----
+         prior_entries = session_mgr.load_history()
+@@ -377,7 +395,7 @@ class AleClawDeployer(BaseAgentDeployer):
+                 ):
+                     sys.stdout.flush()
+                     step += 1
+-                    if has_done_signal(result.get("output", [])):
++                    if result.get("done_accepted", has_done_signal(result.get("output", []))):
+                         logger.info("ale-claw: done signal at step %d", step)
+                         task_completed = True
+             await _drive()
+diff --git a/ale_run/agents/ale_claw/harness/agent_loop.py b/ale_run/agents/ale_claw/harness/agent_loop.py
+index f2cc241..85bb34a 100644
+--- a/ale_run/agents/ale_claw/harness/agent_loop.py
++++ b/ale_run/agents/ale_claw/harness/agent_loop.py
+@@ -169,6 +169,7 @@ class OpenClawComputerAgent(ComputerAgent):
+         self.summary_model = summary_model
+         self.max_compactions = max_compactions
+         self._compaction_count = 0
++        self._cl_gate = None  # CL3 ContractGate, set by the deployer when ALE_CL3=1
+         self._on_compaction = on_compaction
+         # Thinking config for per-call-site params
+         self.thinking_config = thinking_config
+@@ -320,7 +321,17 @@ class OpenClawComputerAgent(ComputerAgent):
+                     if partial_items:
+                         self._log_partial_items_to_transcript(partial_items)
+                 turns += 1
+-                if has_done_signal(result.get("output", [])):
++                # CL3: one gate decision per turn; the deployer reads result["done_accepted"].
++                done = has_done_signal(result.get("output", []))
++                cl_injected = False
++                if done and self._cl_gate is not None and getattr(self._cl_gate, "cl3", True):
++                    done, cl_msg = await self._cl_gate.on_done()
++                    if cl_msg:
++                        new_items.append({"role": "user", "content": cl_msg})
++                        self.session_mgr.append_message("user", cl_msg)
++                        cl_injected = True
++                result["done_accepted"] = done
++                if done:
+                     run_status = "completed"
+                 yield result
+ 
+@@ -355,7 +366,8 @@ class OpenClawComputerAgent(ComputerAgent):
+                 # explicit DONE in the assistant output ends the generator from
+                 # inside; max_steps in the outer consumer is the other ceiling.
+                 # === BARE-TEXT TURN NUDGE (bug-2-nudge) ===
+-                self._maybe_nudge_bare_text(result, new_items)
++                if not cl_injected:
++                    self._maybe_nudge_bare_text(result, new_items)
+ 
+         finally:
+             loop_kwargs = {**loop_kwargs, "ale_claw_status": run_status}
+diff --git a/ale_run/agents/ale_claw/harness/contract_layer.py b/ale_run/agents/ale_claw/harness/contract_layer.py
+new file mode 100644
+index 0000000..f3a480b
+--- /dev/null
++++ b/ale_run/agents/ale_claw/harness/contract_layer.py
+@@ -0,0 +1,491 @@
++"""Contract layer CL1, CL1b, CL3 (with prompt-stated format rules), CL4. Local trial patch, not upstream.
++
++CL1 re-injects the original task prompt in the post-compaction context refresh,
++so an empty or lossy compaction summary cannot erase the output contract.
++
++CL3 is a bounded DONE gate. When P7 accepts a DONE line, the harness checks the
++output paths that the task prompt itself names under its output directory
++(existence, non-empty, JSON parse for .json). A failure keeps the run going with
++one user message that names the path, quotes the prompt line naming it, lists
++what is in the output directory and what changed elsewhere, and says what to do.
++After MAX_REJECTIONS the next DONE is accepted whatever the files show. The gate
++never reads grader code, references or scores; all evidence is the public prompt
++and the VM filesystem the agent can see.
++"""
++
++from __future__ import annotations
++
++import base64
++import json
++import os
++import re
++import shlex
++import time
++from pathlib import Path
++from typing import Any, Awaitable, Callable, Dict, List, Optional
++
++MAX_REJECTIONS = 2
++CHECK_TIMEOUT_S = 90
++
++_PATH_RE = re.compile(r"/[A-Za-z0-9_.\-/]+")
++_EXTRA_FILES_RE = re.compile(
++    r"(extra files|exactly one (required )?(json )?file|write exactly one|"
++    r"only (your )?task output)",
++    re.IGNORECASE,
++)
++
++
++_BULLET_NAME_RE = re.compile(r"^\s*(?:[-*]|\d+[.)])\s*`([^`\s]+)`")
++_OUT_HEADER_RE = re.compile(r"output|deliverable|required|save|write|produce|create", re.IGNORECASE)
++
++
++def extract_contract(prompt: str) -> Dict[str, Any]:
++    """Output roots, required output paths and public contract files named in the prompt.
++
++    Required outputs come from absolute paths under an `…/output` root, and from
++    backticked bare names bulleted under an output header ("Required output files:",
++    "Save exactly these files under `…/output`:"). Paths under an "Optional" header
++    or ending in "..." are skipped.
++    """
++    text = prompt or ""
++    lines = text.splitlines()
++    found: List[str] = []
++    for m in _PATH_RE.finditer(text):
++        p = m.group(0)
++        if p.endswith("...") or "/..." in p:
++            continue
++        p = p.rstrip("./")
++        if p and p not in found:
++            found.append(p)
++    roots: List[str] = []
++    for p in found:
++        r = p if os.path.basename(p) == "output" else (p.split("/output/")[0] + "/output" if "/output/" in p else None)
++        if r and r not in roots:
++            roots.append(r)
++
++    required: List[str] = []
++    evidence: Dict[str, str] = {}
++    header = ""
++    for ln in lines:
++        s = ln.strip()
++        is_bullet = bool(re.match(r"^(?:[-*]|\d+[.)])\s", s))
++        if s.endswith(":"):
++            header = s
++        elif s and not is_bullet:
++            header = ""
++        optional = "optional" in header.lower() and is_bullet
++        for m in _PATH_RE.finditer(ln):
++            p = m.group(0)
++            if p.endswith("...") or "/..." in p or optional:
++                continue
++            p = p.rstrip("./")
++            if any(p.startswith(r + "/") and len(p) > len(r) + 1 for r in roots) and p not in required:
++                required.append(p)
++                evidence[p] = s
++        bm = _BULLET_NAME_RE.match(ln)
++        if bm and header and _OUT_HEADER_RE.search(header) and not re.search(r"optional|input", header, re.I):
++            name = bm.group(1).rstrip(".")
++            if name.startswith("/") or "<" in name or "*" in name or "." not in os.path.basename(name):
++                continue
++            # a file name needs a plain extension: `DiTPipeline.__call__` (a method) is not a deliverable
++            if not re.fullmatch(r"[A-Za-z0-9]{1,6}", os.path.basename(name).rsplit(".", 1)[1]):
++                continue
++            hroot = next((r for r in roots if r in header), roots[0] if len(roots) == 1 else None)
++            if hroot is None:
++                continue
++            name = name[len("output/"):] if name.startswith("output/") else name
++            p = f"{hroot}/{name}"
++            if p not in required:
++                required.append(p)
++                evidence[p] = f"{header} {s}"
++
++
++    extra = [ln.strip() for ln in lines if _EXTRA_FILES_RE.search(ln)]
++    rules, rule_evidence = extract_format_rules(lines, required)
++    return {
++        "roots": roots,
++        "required": required,
++        "evidence": evidence,
++        "extra_file_rules": extra[:3],
++        "rules": rules,
++        "rule_evidence": rule_evidence,
++    }
++
++
++
++_IDENT_RE = re.compile(r"^[A-Za-z_][\w./ -]{0,39}$")
++
++
++
++def _split_names(text: str) -> List[str]:
++    names = [t.strip().strip("`'\" ") for t in re.split(r",|\band\b", text)]
++    return [n for n in names if n and _IDENT_RE.match(n)]
++
++
++def extract_format_rules(lines: List[str], required: List[str]):
++    """Column, key and duplicate rules the prompt states for a named CSV or JSON output.
++
++    A rule binds to the required output of the matching type mentioned most recently,
++    or to the only one of that type. Only rules quoted from the prompt are enforced.
++    """
++    rules: Dict[str, Dict[str, Any]] = {}
++    ev: Dict[str, List[str]] = {}
++    by_ext = {e: [p for p in required if p.lower().endswith(e)] for e in (".csv", ".json")}
++    last = {".csv": None, ".json": None}
++
++    def target(ext):
++        return last[ext] or (by_ext[ext][0] if len(by_ext[ext]) == 1 else None)
++
++    def add(p, key, val, line):
++        rules.setdefault(p, {})[key] = val
++        if line not in ev.setdefault(p, []):
++            ev[p].append(line[:300])
++
++    for i, ln in enumerate(lines):
++        s = ln.strip()
++        for p in required:
++            if p in ln or (os.path.basename(p) in ln and "`" in ln):
++                for e in last:
++                    if p.lower().endswith(e):
++                        last[e] = p
++        nxt = next((lines[j].strip() for j in range(i + 1, min(i + 3, len(lines))) if lines[j].strip()), "")
++        ticks = re.findall(r"`([^`]+)`", s)
++        low = s.lower()
++        if re.search(r"\bcolumns?\b", low) and target(".csv"):
++            cols = []
++            for t in ticks:
++                if "," in t:
++                    cols = _split_names(t)
++            if not cols and ":" in s and not s.endswith(":"):
++                cols = _split_names(s.rsplit(":", 1)[1])
++            if not cols and s.endswith(":"):
++                nt = re.findall(r"`([^`]+)`", nxt)
++                cols = _split_names(nt[0] if len(nt) == 1 else ", ".join(nt)) if nt else []
++            if len(cols) >= 2:
++                add(target(".csv"), "columns", cols, s)
++                rules[target(".csv")]["exact"] = "exact" in low
++        if re.search(r"no duplicate", low) and target(".csv"):
++            add(target(".csv"), "no_dup", True, s)
++        key_rule = re.search(r"top-level keys|keys must|must (?:contain|include|have)[^.]*\bkeys?\b|"
++                             r"required[^.]*\bkeys\b|exact schema|\bkeys:|json object with[^.]*\bkeys\b", low)
++        if key_rule and target(".json"):
++            # keep only the sentence that states the rule ("…keys: `a`, `b`. `a` must include…")
++            sent = next((seg for seg in re.split(r"(?<=\.)\s+(?=[`A-Z])", s)
++                         if re.search(r"keys?|schema", seg, re.I)), s)
++            ticks = re.findall(r"`([^`]+)`", sent)
++            keys = []
++            for t in ticks:
++                keys += re.findall(r'"(\w+)"\s*:', t)
++            if not keys:
++                cand = [t for t in ticks if not t.startswith("/")]
++                if len(cand) == 1 and "," in cand[0]:
++                    keys = _split_names(cand[0])
++                elif len(cand) >= 2:
++                    keys = [k for k in cand if re.match(r"^\w+$", k)]
++            if not keys and s.endswith(":"):
++                nt = re.findall(r"`([^`]+)`", nxt)
++                if len(nt) == 1 and "," in nt[0]:
++                    keys = _split_names(nt[0])
++                    s = f"{s} {nxt}"
++            keys = [k for k in keys if re.match(r"^\w+$", k)]
++            if len(keys) >= 1 and "top-level" in low or len(keys) >= 2 or (keys and "schema" in low):
++                add(target(".json"), "json_keys", sorted(set(keys), key=keys.index), s)
++    return rules, ev
++
++
++# Runs inside the task VM with the system python3. argv: roots, paths, since_epoch.
++_VM_CHECK = r'''
++import json, os, sys, time
++roots = json.loads(sys.argv[1]); paths = json.loads(sys.argv[2]); since = float(sys.argv[3])
++rules = json.loads(sys.argv[4]) if len(sys.argv) > 4 else {}
++SKIP = {".uv_cache", "__pycache__", ".venv", "venv", "node_modules", ".git", ".cache"}
++out = {"paths": {}, "roots": {}, "changed_outside": [], "same_name": {}}
++for p in paths:
++    r = {"exists": os.path.exists(p)}
++    if r["exists"]:
++        r["is_dir"] = os.path.isdir(p)
++        if r["is_dir"]:
++            try:
++                r["n_entries"] = len(os.listdir(p))
++            except Exception as e:
++                r["error"] = str(e)[:200]
++        else:
++            r["size"] = os.path.getsize(p)
++            obj = None
++            if p.endswith(".json") and r["size"] > 0:
++                try:
++                    obj = json.load(open(p)); r["json_ok"] = True
++                except Exception as e:
++                    r["json_ok"] = False; r["json_error"] = str(e)[:200]
++            ru = rules.get(p) or {}
++            if ru.get("json_keys") and isinstance(obj, dict):
++                r["missing_keys"] = [k for k in ru["json_keys"] if k not in obj]
++            if (ru.get("columns") or ru.get("no_dup")) and r["size"] > 0:
++                import csv
++                try:
++                    with open(p, newline="", encoding="utf-8-sig") as f:
++                        rd = csv.reader(f)
++                        header = [h.strip() for h in next(rd, [])]
++                        r["header"] = header[:40]
++                        cols = ru.get("columns") or []
++                        r["missing_cols"] = [c for c in cols if c not in header]
++                        if ru.get("exact"):
++                            r["extra_cols"] = [h for h in header if h not in cols]
++                        if ru.get("no_dup"):
++                            seen_v, dups = set(), []
++                            for i, row in enumerate(rd):
++                                if i > 500000 or not row:
++                                    continue
++                                v = row[0].strip()
++                                if v in seen_v and len(dups) < 5:
++                                    dups.append(v)
++                                seen_v.add(v)
++                            r["dups"] = dups
++                except Exception as e:
++                    r["csv_error"] = str(e)[:200]
++    out["paths"][p] = r
++for root in roots:
++    try:
++        names = sorted(os.listdir(root))
++        ents = []
++        for n in names[:60]:
++            fp = os.path.join(root, n)
++            ents.append([n, os.path.isdir(fp), os.path.getsize(fp) if os.path.isfile(fp) else None])
++        out["roots"][root] = {"exists": True, "entries": ents, "total": len(names)}
++    except Exception as e:
++        out["roots"][root] = {"exists": False, "error": str(e)[:200]}
++bases = sorted({os.path.dirname(r) for r in roots})
++want = {os.path.basename(p): p for p in paths}
++seen = 0; t0 = time.time()
++for base in bases:
++    for dp, dns, fns in os.walk(base):
++        dns[:] = [d for d in dns if d not in SKIP and not any(os.path.join(dp, d) == r for r in roots)]
++        for n in fns + dns:
++            seen += 1
++            fp = os.path.join(dp, n)
++            if n in want and fp != want[n]:
++                out["same_name"].setdefault(want[n], []).append(fp)
++            if n in fns and len(out["changed_outside"]) < 200:
++                try:
++                    if os.path.getmtime(fp) >= since:
++                        out["changed_outside"].append(fp)
++                except Exception:
++                    pass
++        if seen > 200000 or time.time() - t0 > 30:
++            out["walk_truncated"] = True
++            break
++print(json.dumps(out))
++'''
++
++
++def build_check_command(roots: List[str], paths: List[str], since_epoch: float,
++                        rules: Optional[Dict[str, Any]] = None) -> str:
++    code = base64.b64encode(_VM_CHECK.encode()).decode()
++    args = " ".join(shlex.quote(a) for a in (json.dumps(roots), json.dumps(paths), str(since_epoch),
++                                             json.dumps(rules or {})))
++    return f"echo {code} | base64 -d > /tmp/.cl_check.py && python3 /tmp/.cl_check.py {args}"
++
++
++def path_problem(r: Dict[str, Any]) -> Optional[str]:
++    if not r.get("exists"):
++        return "does not exist"
++    if r.get("error"):
++        return f"cannot be read ({r['error']})"
++    if r.get("is_dir"):
++        return "is an empty directory" if r.get("n_entries", 0) == 0 else None
++    if r.get("size", 0) == 0:
++        return "is an empty file"
++    if r.get("json_ok") is False:
++        return f"is not valid JSON ({r.get('json_error')})"
++    issues = []
++    if r.get("csv_error"):
++        issues.append(f"could not be read as CSV ({r['csv_error']})")
++    if r.get("missing_keys"):
++        issues.append("is missing required top-level key(s) " + ", ".join(f"`{k}`" for k in r["missing_keys"]))
++    if r.get("missing_cols"):
++        issues.append("is missing required column(s) " + ", ".join(f"`{c}`" for c in r["missing_cols"])
++                      + f" (header is `{','.join(r.get('header') or [])}`)")
++    if r.get("extra_cols"):
++        issues.append("has column(s) the prompt does not list " + ", ".join(f"`{c}`" for c in r["extra_cols"]))
++    if r.get("dups"):
++        issues.append("repeats first-column value(s) " + ", ".join(f"`{d}`" for d in r["dups"]))
++    return "; ".join(issues) if issues else None
++
++
++def _fmt_size(n: Optional[int]) -> str:
++    if n is None:
++        return ""
++    for unit in ("B", "KB", "MB", "GB"):
++        if n < 1024:
++            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
++        n /= 1024
++    return f"{n:.1f} TB"
++
++
++def _listing(root_info: Dict[str, Any]) -> str:
++    if not root_info.get("exists"):
++        return "(the directory does not exist)"
++    ents = root_info.get("entries") or []
++    if not ents:
++        return "(empty)"
++    shown = [f"{n}/" if d else f"{n} ({_fmt_size(s)})" for n, d, s in ents[:30]]
++    more = root_info.get("total", len(ents)) - len(shown)
++    return ", ".join(shown) + (f", and {more} more" if more > 0 else "")
++
++
++class ContractGate:
++    """Bounded DONE gate over the prompt's named output paths (CL3)."""
++
++    def __init__(
++        self,
++        prompt: str,
++        vm_exec: Callable[[str, int], Awaitable[Dict[str, Any]]],
++        events_path: Optional[Path] = None,
++        since_epoch: Optional[float] = None,
++    ):
++        self.contract = extract_contract(prompt)
++        self.vm_exec = vm_exec
++        self.events_path = events_path
++        self.since_epoch = since_epoch if since_epoch is not None else time.time()
++        self.rejections = 0
++        self.history: List[Dict[str, Any]] = []
++        # B1/B2/B3 switches and hooks, set by the deployer (ALE_CL4B, ALE_CL3B, ALE_CL5).
++        self._log("init", contract=self.contract, wall_s=self.wall_s)
++
++    @property
++    def active(self) -> bool:
++        return bool(self.contract["required"])
++
++    def _log(self, event: str, **kw: Any) -> None:
++        rec = {"t": time.time(), "event": event, **kw}
++        print(f"[CL] {event} {json.dumps(kw)[:400]}", flush=True)
++        if self.events_path is not None:
++            try:
++                with open(self.events_path, "a") as f:
++                    f.write(json.dumps(rec) + "\n")
++            except OSError:
++                pass
++
++    async def check(self) -> Optional[Dict[str, Any]]:
++        cmd = build_check_command(self.contract["roots"], self.contract["required"], self.since_epoch,
++                                  self.contract.get("rules"))
++        try:
++            res = await self.vm_exec(cmd, CHECK_TIMEOUT_S)
++            return json.loads((res.get("stdout") or "").strip().splitlines()[-1])
++        except Exception as e:  # noqa: BLE001 - fail open: never block DONE on harness error
++            self._log("check_error", error=f"{type(e).__name__}: {e}"[:300])
++            return None
++
++    async def on_done(self) -> tuple[bool, Optional[str]]:
++        """Return (accept_done, message_to_inject)."""
++        if not self.active:
++            self._log("accept", reason="no output paths named in prompt")
++            return True, None
++        obs = await self.check()
++        if obs is None:
++            return True, None
++        problems = {p: path_problem(obs["paths"].get(p, {})) for p in self.contract["required"]}
++        failing = {p: why for p, why in problems.items() if why}
++        if not failing:
++            self._log("accept", reason="all named outputs pass", rejections=self.rejections)
++            return True, None
++        if self.rejections >= MAX_REJECTIONS:
++            self._log("accept_after_limit", failing=failing, rejections=self.rejections)
++            return True, None
++        self.rejections += 1
++        msg = self.render(obs, failing)
++        self.history.append({"obs": obs, "failing": failing})
++        self._log("reject", n=self.rejections, failing=failing, message=msg)
++        return False, msg
++
++
++
++    def render(self, obs: Dict[str, Any], failing: Dict[str, str]) -> str:
++        c = self.contract
++        n_req = len(c["required"])
++        prev = self.history[-1] if self.history else None
++        left = MAX_REJECTIONS - self.rejections
++        out: List[str] = []
++        out.append("[Harness check at DONE: a required output is missing or unreadable, so the run continues]")
++        out.append("")
++        out.append(
++            f"You sent DONE. The harness checked the {n_req} output path(s) that the task prompt names "
++            f"under its output directory; {len(failing)} failed:"
++        )
++        for p, why in failing.items():
++            out.append(f"- `{p}` {why}.")
++            ev = c["evidence"].get(p)
++            if ev:
++                out.append(f"  The task prompt names it here: \"{ev[:300]}\"")
++            if why != "does not exist":
++                for rl in (c.get("rule_evidence") or {}).get(p, [])[:3]:
++                    out.append(f"  The prompt states its format here: \"{rl[:300]}\"")
++        if prev is not None:
++            fixed = [p for p in prev["failing"] if p not in failing]
++            same = [p for p in failing if prev["failing"].get(p) == failing[p]]
++            out.append("")
++            out.append("Compared with the previous check:")
++            if fixed:
++                out.append("- now passing: " + ", ".join(f"`{p}`" for p in fixed))
++            if same:
++                out.append("- unchanged: " + ", ".join(f"`{p}` ({failing[p]})" for p in same))
++            before = {r: {e[0] for e in (v.get("entries") or [])} for r, v in prev["obs"]["roots"].items()}
++            for r, v in obs["roots"].items():
++                now = {e[0] for e in (v.get("entries") or [])}
++                added, removed = sorted(now - before.get(r, set())), sorted(before.get(r, set()) - now)
++                if not added and not removed:
++                    out.append(f"- nothing was added to or removed from `{r}` since the last check")
++                else:
++                    if added:
++                        out.append(f"- added in `{r}`: " + ", ".join(added[:20]))
++                    if removed:
++                        out.append(f"- removed from `{r}`: " + ", ".join(removed[:20]))
++        out.append("")
++        for r, v in obs["roots"].items():
++            out.append(f"Currently in `{r}`: {_listing(v)}")
++        same_name = {p: v for p, v in (obs.get("same_name") or {}).items() if p in failing}
++        for p, hits in same_name.items():
++            out.append(f"A file or directory named `{os.path.basename(p)}` exists elsewhere: "
++                       + ", ".join(f"`{h}`" for h in hits[:5]))
++        changed = obs.get("changed_outside") or []
++        if changed:
++            out.append(
++                f"Files created or changed during this run outside the output directory ({len(changed)}"
++                f"{'+' if len(changed) >= 200 else ''}): " + ", ".join(f"`{h}`" for h in changed[:12])
++                + (" ..." if len(changed) > 12 else "")
++            )
++        out.append("")
++        out.append("What to do next:")
++        out.append(
++            "1. If the result already exists under another name or location (see the lists above), copy or "
++            "move it to exactly the path the prompt names, then check that its content follows the format "
++            "the prompt specifies for that path."
++        )
++        out.append("2. If it does not exist yet, produce it now at that exact path.")
++        if c["extra_file_rules"]:
++            out.append(
++                "3. The prompt also says: " + " / ".join(f"\"{r[:200]}\"" for r in c["extra_file_rules"])
++                + ". Remove files from the output directory that the prompt did not ask for."
++            )
++        checks = []
++        for p in failing:
++            checks.append(f"`ls -la {shlex.quote(os.path.dirname(p))}`")
++            if p.endswith(".json"):
++                checks.append(f"`python3 -c \"import json; json.load(open('{p}'))\"`")
++        out.append(f"{'4' if c['extra_file_rules'] else '3'}. Confirm with " + " and ".join(checks)
++                   + ", then send DONE again on its own line.")
++        if prev is not None:
++            out.append(
++                "If you believe you already wrote the file, the write may have gone elsewhere: run "
++                f"`find {shlex.quote(os.path.dirname(c['roots'][0]))} -newer /tmp/.cl_check.py -type f | head -50` "
++                "to see what changed since this check."
++            )
++        out.append("")
++        out.append(
++            "If you are certain a listed path is not a deliverable (for example the prompt names it only as "
++            "something not to create), say why in one sentence and send DONE again. The harness checks only "
++            "that these paths exist and are well-formed; it does not judge whether the content is correct. "
++            + (f"It will check DONE {left} more time(s), then accept it whatever the files show."
++               if left > 0 else "This was the last check: the next DONE ends the run whatever the files show.")
++        )
++        return "\n".join(out)
