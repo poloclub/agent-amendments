@@ -24,4 +24,4 @@ stacks:
   graders:
     description: The full tree with every adopted grader fix (rescoring frozen outputs; no agent run).
     extends: full
-    add: [G.ghidra_malware_config_extraction_01, G.tcga_brca_deg_analysis]
+    add: [G.cost_optimization_1, G.ghidra_malware_config_extraction_01, G.nhanes_confounder_sensitivity_analysis, G.tcga_brca_deg_analysis]

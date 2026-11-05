@@ -1,0 +1,19 @@
+id: G.cost_optimization_1
+title: Grader fixes for cost_optimization_1
+family: grader
+category: computing_math
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- computing_math/cost_optimization_1
+diffs:
+  default: patch.diff
+fixes:
+- id: G10
+  verdict: confirmed
+  finding: TOTAL/ALL row, or cents-rounded CSV, scores 0 (confirmed)
+  fix: Skip labelled total rows; compare CSV to JSON within half a cent
+defect: 'G10: TOTAL/ALL row, or cents-rounded CSV, scores 0 (confirmed)'
+fix: 'G10: Skip labelled total rows; compare CSV to JSON within half a cent'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.
