@@ -1,0 +1,69 @@
+diff --git a/ale_run/agents/ale_claw/deployer.py b/ale_run/agents/ale_claw/deployer.py
+index bbdb132..6e9a797 100644
+--- a/ale_run/agents/ale_claw/deployer.py
++++ b/ale_run/agents/ale_claw/deployer.py
+@@ -456,11 +456,16 @@ class AleClawDeployer(BaseAgentDeployer):
+             ThinkLevel(c.compaction_thinking_level) if c.compaction_thinking_level
+             else level
+         )
++        # P14 (ALE_P14=1): summaries get max_tokens=2048; inheriting the main level
++        # (high -> xhigh) let thinking consume the budget and return empty content.
++        p14_compact_off = os.environ.get("ALE_P14") == "1" and not c.compaction_thinking_level
++        if p14_compact_off:
++            compact = ThinkLevel.OFF
+         vision = ThinkLevel(c.vision_thinking_level)
+         gui = ThinkLevel(c.gui_thinking_level)
+         return ThinkingConfig(
+             level=level, flush_level=flush, compaction_level=compact,
+             vision_level=vision, gui_level=gui,
+             flush_level_overridden=c.flush_thinking_level is not None,
+-            compaction_level_overridden=c.compaction_thinking_level is not None,
++            compaction_level_overridden=c.compaction_thinking_level is not None or p14_compact_off,
+         )
+diff --git a/ale_run/agents/ale_claw/harness/context/compaction.py b/ale_run/agents/ale_claw/harness/context/compaction.py
+index 0e8310d..ee89c16 100644
+--- a/ale_run/agents/ale_claw/harness/context/compaction.py
++++ b/ale_run/agents/ale_claw/harness/context/compaction.py
+@@ -9,6 +9,7 @@ context-overflow core — so context.py can re-export this without a cycle.
+ from __future__ import annotations
+ 
+ import asyncio
++import os
+ import json
+ from dataclasses import dataclass
+ from typing import Any
+@@ -591,6 +592,14 @@ async def summarize_chunk(
+                 api_key=api_key,
+                 api_base=api_base,
+             )
++            if os.environ.get("ALE_P14") == "1":
++                # P14: an empty reply is a failed summary, not "No prior history."
++                if not response.text:
++                    raise RuntimeError(
++                        f"empty summary (finish_reason={response.finish_reason})"
++                    )
++                if response.finish_reason == "length":
++                    print(f"[Compaction] P14: summary hit max_tokens ({len(response.text)} chars kept)")
+             return response.text or DEFAULT_SUMMARY_FALLBACK
+         except Exception as e:
+             last_error = e
+diff --git a/ale_run/agents/ale_claw/harness/model/helper_runtime.py b/ale_run/agents/ale_claw/harness/model/helper_runtime.py
+index e70ddf0..797cff5 100644
+--- a/ale_run/agents/ale_claw/harness/model/helper_runtime.py
++++ b/ale_run/agents/ale_claw/harness/model/helper_runtime.py
+@@ -15,6 +15,7 @@ from .usage import record_helper_usage
+ class HelperCallResult:
+     text: str
+     tool_calls: list[dict[str, Any]]
++    finish_reason: str | None = None  # P14: chat path only
+ 
+ 
+ async def call_helper_model(
+@@ -87,6 +88,7 @@ async def call_helper_model(
+     record_helper_usage(response, model=resolved.model, purpose=purpose)
+     choice = response.choices[0]
+     return HelperCallResult(
++        finish_reason=getattr(choice, "finish_reason", None),
+         text=(choice.message.content or "").strip(),
+         tool_calls=[
+             {

@@ -20,7 +20,7 @@ stacks:
   p14:
     description: P + VM recovery + compaction summary guard, without the contract layer.
     extends: P
-    add: [P13]
+    add: [P13, P14]
   graders:
     description: The full tree with every adopted grader fix (rescoring frozen outputs; no agent run).
     extends: full
