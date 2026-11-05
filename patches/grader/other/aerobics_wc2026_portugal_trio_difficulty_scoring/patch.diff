@@ -1,0 +1,27 @@
+diff --git a/tasks/other/aerobics_wc2026_portugal_trio_difficulty_scoring/scripts/verify_outputs.py b/tasks/other/aerobics_wc2026_portugal_trio_difficulty_scoring/scripts/verify_outputs.py
+index 99379ba..705e7a6 100644
+--- a/tasks/other/aerobics_wc2026_portugal_trio_difficulty_scoring/scripts/verify_outputs.py
++++ b/tasks/other/aerobics_wc2026_portugal_trio_difficulty_scoring/scripts/verify_outputs.py
+@@ -32,6 +32,11 @@ def _normalize_text(value: Any) -> str:
+     return "" if _is_blank(value) else str(value).strip()
+ 
+ 
++def _normalize_code(value: str) -> str:
++    # The public COP prints element codes both as "A 101" and "A101".
++    return "".join(value.split()).replace(".", "").upper()
++
++
+ def _normalize_credit(value: Any) -> Decimal:
+     if _is_blank(value):
+         raise ValueError("credited_value is blank")
+@@ -123,8 +128,8 @@ def score_workbook_bytes(agent_blob: bytes, reference_blob: bytes) -> dict[str,
+             "credited_total": float(credited_total),
+         }
+ 
+-    agent_pairs = [(row["FIG_code"], row["credited_value"]) for row in agent["rows"]]
+-    reference_pairs = [(row["FIG_code"], row["credited_value"]) for row in reference["rows"]]
++    agent_pairs = [(_normalize_code(row["FIG_code"]), row["credited_value"]) for row in agent["rows"]]
++    reference_pairs = [(_normalize_code(row["FIG_code"]), row["credited_value"]) for row in reference["rows"]]
+     if agent_pairs != reference_pairs:
+         mismatch_index = next(
+             idx

@@ -1,0 +1,41 @@
+diff --git a/tasks/life_sciences/cell_tracking_instance_1/eval.py b/tasks/life_sciences/cell_tracking_instance_1/eval.py
+index 5cc759d..a09599d 100644
+--- a/tasks/life_sciences/cell_tracking_instance_1/eval.py
++++ b/tasks/life_sciences/cell_tracking_instance_1/eval.py
+@@ -10,6 +10,11 @@ from typing import Any
+ import numpy as np
+ from PIL import Image
+ 
++try:
++    import tifffile
++except ImportError:  # pragma: no cover - PIL-only fallback
++    tifffile = None
++
+ FRAME_COUNT = 30
+ SEG_PASS_THRESHOLD = 0.5
+ TRA_PASS_THRESHOLD = 0.9
+@@ -27,10 +32,22 @@ class EvaluationError(ValueError):
+     """Raised when the submitted output is invalid."""
+ 
+ 
++def _decode_tiff(data: bytes) -> np.ndarray:
++    # tifffile reads every integer sample format (PIL cannot open int64/uint64);
++    # like PIL, take the first page only. PIL remains the fallback decoder.
++    if tifffile is not None:
++        try:
++            with tifffile.TiffFile(BytesIO(data)) as tif:
++                return tif.pages[0].asarray()
++        except Exception:
++            pass
++    with Image.open(BytesIO(data)) as image:
++        return np.array(image)
++
++
+ def load_tiff_array(data: bytes, *, expected_shape: tuple[int, int] | None = None) -> np.ndarray:
+     try:
+-        with Image.open(BytesIO(data)) as image:
+-            arr = np.array(image)
++        arr = _decode_tiff(data)
+     except Exception as exc:
+         raise EvaluationError(f"cannot decode TIFF: {exc}") from exc
+ 

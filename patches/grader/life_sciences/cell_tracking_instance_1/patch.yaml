@@ -1,0 +1,19 @@
+id: G.cell_tracking_instance_1
+title: Grader fixes for cell_tracking_instance_1
+family: grader
+category: life_sciences
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- life_sciences/cell_tracking_instance_1
+diffs:
+  default: patch.diff
+fixes:
+- id: G12
+  verdict: confirmed
+  finding: int64 TIFF masks can't be decoded (confirmed)
+  fix: Decode with tifffile, falling back to PIL
+defect: 'G12: int64 TIFF masks can''t be decoded (confirmed)'
+fix: 'G12: Decode with tifffile, falling back to PIL'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.
