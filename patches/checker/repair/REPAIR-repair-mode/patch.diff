@@ -1,0 +1,67 @@
+diff --git a/ale_run/agents/ale_claw/deployer.py b/ale_run/agents/ale_claw/deployer.py
+index acfe79e..bf3587f 100644
+--- a/ale_run/agents/ale_claw/deployer.py
++++ b/ale_run/agents/ale_claw/deployer.py
+@@ -393,6 +393,62 @@ class AleClawDeployer(BaseAgentDeployer):
+             replay_messages + [{"role": "user", "content": prompt}]
+             if replay_messages else prompt
+         )
++        # Repair mode (ALE_REPAIR=1): seed a previous attempt's outputs, let the B3 checker review them,
++        # and start from the original prompt plus one harness message with the checker's quoted items.
++        if os.environ.get("ALE_REPAIR") == "1" and cl_gate is not None and cl_gate.contract["roots"]:
++            import asyncio as _aio
++            _seed = os.environ.get("ALE_REPAIR_SEED", "")
++            _root = cl_gate.contract["roots"][0]
++            _cname = (getattr(sb, "metadata", None) or {}).get("container_name") or getattr(sb, "id", "")
++
++            async def _docker(*args):
++                p = await _aio.create_subprocess_exec("docker", *args, stdout=_aio.subprocess.PIPE,
++                                                      stderr=_aio.subprocess.PIPE)
++                out, err = await p.communicate()
++                return p.returncode, (out + err).decode(errors="replace")[-300:]
++
++            _rc1, _o1 = await _docker("exec", "-u", "root", _cname, "mkdir", "-p", _root)
++            _rc2, _o2 = await _docker("cp", f"{_seed}/.", f"{_cname}:{_root}")
++            _rc3, _o3 = await _docker("exec", "-u", "root", _cname, "sh", "-c",
++                                      f"chown -R $(stat -c %u:%g {_root}/..) {_root}")
++            cl_gate._log("repair_seeded", seed=_seed, container=_cname, rc=[_rc1, _rc2, _rc3], out=_o2 + _o3)
++            from ale_run.agents.ale_claw.harness.contract_layer import render_check_cmd as _render_cmd
++            _items = []
++            if cl_gate.checker_fn is not None:
++                try:
++                    _obs = await cl_gate.check()
++                    _items = await cl_gate.run_checker(_obs) if _obs else []
++                except Exception as _e:  # noqa: BLE001
++                    cl_gate._log("repair_checker_error", error=f"{type(_e).__name__}: {_e}"[:300])
++            _mins = float(os.environ.get("ALE_CL_WALL_S", "2700")) / 60
++            _lines = ["[Harness repair context]", "",
++                      f"A previous attempt at this task ended and its outputs are already in `{_root}`. "
++                      f"You have about {_mins:.0f} minutes to repair them; only the files at the required "
++                      "paths count when the time ends."]
++            if _items:
++                _lines.append("A separate checker that sees only the public task text and those outputs could "
++                              "not confirm these stated requirements:")
++                for _i, _it in enumerate(_items, 1):
++                    _lines.append(f"{_i}. {_it['requirement']} ({_it['status']})")
++                    _lines.append(f"   The task text says: \"{_it['quote'][:300]}\"")
++                    _lines.extend(_render_cmd(_it))
++            else:
++                _lines.append("A separate checker that sees only the public task text and those outputs did not "
++                              "single out a specific requirement.")
++            _lines += ["", "What to do:",
++                       "1. Inspect the existing outputs. For each item above, run a command that shows whether the "
++                       "output meets the quoted requirement; the checker may be wrong, so confirm before changing. "
++                       "The quoted task text is the requirement; where a suggested command tests something the "
++                       "quote does not say, follow the quote.",
++                       "2. Fix what does not comply, at the required paths, and keep what already complies. Reuse "
++                       "the existing code and results where they are right; values you write must come from your "
++                       "own computation, not placeholders.",
++                       "3. Send DONE on its own line when the outputs meet the task's requirements."]
++            _msg = "\n".join(_lines)
++            cl_gate._log("repair_start", items=_items, message=_msg)
++            # the checker has had its one review; no second B3 pass at DONE in repair mode (v1: it added nothing)
++            cl_gate.b3_fired = True
++            run_input = [{"role": "user", "content": prompt}, {"role": "user", "content": _msg}]
+ 
+         # ---- 10. Drive loop ----
+         # The episode wall budget is orchestration-owned: the executor wraps

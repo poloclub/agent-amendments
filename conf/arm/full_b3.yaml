@@ -1,0 +1,9 @@
+# P+CL+B plus B3: one fresh-context checker call at DONE (experimental).
+defaults:
+  - full
+  - _self_
+name: full_b3
+label: P+CL+B+B3
+description: P+CL+B with the B3 checker agent.
+env:
+  ALE_CL5: "1"

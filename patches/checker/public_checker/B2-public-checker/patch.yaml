@@ -1,0 +1,16 @@
+id: B2
+title: Point the agent to an unused public checker at DONE
+family: checker
+category: public_checker
+status: adopted
+introduced: '2026-11-04'
+flags:
+  ALE_CL3B: 1 = on (also switches on the CL3 gate)
+diffs:
+  default: patch.diff
+depends_on:
+- CL3
+conflicts_with: []
+defect: Prompts that ship a public evaluator, validator or output contract were often finished without
+  running it.
+fix: Once at DONE, if the prompt names such a file and no tool call has used it, point the agent to it.

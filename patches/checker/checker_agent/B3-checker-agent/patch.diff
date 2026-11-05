@@ -1,0 +1,176 @@
+diff --git a/ale_run/agents/ale_claw/deployer.py b/ale_run/agents/ale_claw/deployer.py
+index d3a96e5..acfe79e 100644
+--- a/ale_run/agents/ale_claw/deployer.py
++++ b/ale_run/agents/ale_claw/deployer.py
+@@ -365,6 +365,16 @@ class AleClawDeployer(BaseAgentDeployer):
+                             return True  # fail open: never nag when the transcript is unreadable
+                         return False
+                     cl_gate.used_fn = _cl_used
++                if cl_flags["CL5"]:
++                    async def _cl_checker(messages: list) -> str:
++                        # B3: fresh context, same local model, thinking off; public text + outputs only
++                        import litellm
++                        resp = await litellm.acompletion(
++                            model=cfg.model, messages=messages, api_base=cfg.base_url, api_key=cfg.api_key,
++                            max_tokens=3000, temperature=0, timeout=900,
++                            extra_body={"chat_template_kwargs": {"enable_thinking": False}})
++                        return resp.choices[0].message.content or ""
++                    cl_gate.checker_fn = _cl_checker
+             else:
+                 logger.warning("ale-claw: contract layer requested but no exec tool; gate off")
+         agent._cl_gate = cl_gate
+diff --git a/ale_run/agents/ale_claw/harness/contract_layer.py b/ale_run/agents/ale_claw/harness/contract_layer.py
+index a658db7..761ec6d 100644
+--- a/ale_run/agents/ale_claw/harness/contract_layer.py
++++ b/ale_run/agents/ale_claw/harness/contract_layer.py
+@@ -140,6 +140,34 @@ _CHECKER_NAME_RE = re.compile(
+ _IDENT_RE = re.compile(r"^[A-Za-z_][\w./ -]{0,39}$")
+ 
+ 
++CHECK_CMD_MAX = 1500  # B3: longest checker command passed on whole
++
++
++def _norm_quote(t: str) -> str:
++    # markdown emphasis and code marks are dropped by checkers when quoting; compare without them
++    t = re.sub(r"\n\s*(?:[-*+]|\d+[.)])\s+", " ", t)  # list bullets, so a quote may span two items
++    return re.sub(r"\s+", " ", re.sub(r"[`*]", "", t)).strip().lower()
++
++
++def quote_in_text(quote: str, texts) -> bool:
++    """B3: every '...'-separated piece of the quote (first 120 chars of each) must occur verbatim in one text."""
++    hay = [_norm_quote(t) for t in texts if t]
++    parts = [_norm_quote(p).strip(" \"'") for p in re.split(r"\.\.\.|\u2026", quote)]
++    parts = [p[:120] for p in parts if len(p) >= 12]
++    return bool(parts) and all(any(p in h for h in hay) for p in parts)
++
++
++def render_check_cmd(it: Dict[str, str]) -> List[str]:
++    """B3: the checker's command, whole, marked as its suggestion rather than the task's rule."""
++    cmd = it.get("how_to_check") or ""
++    if not cmd:
++        return []
++    lines = cmd.splitlines() or [cmd]
++    if len(lines) == 1:
++        return [f"   A suggested check (written by the checker, not the task): {cmd}"]
++    return ["   A suggested check (written by the checker, not the task):", "   ```"] + \
++           [f"   {ln}" for ln in lines] + ["   ```"]
++
+ 
+ def _split_names(text: str) -> List[str]:
+     names = [t.strip().strip("`'\" ") for t in re.split(r",|\band\b", text)]
+@@ -382,9 +410,11 @@ class ContractGate:
+         # B1/B2/B3 switches and hooks, set by the deployer (ALE_CL4B, ALE_CL3B, ALE_CL5).
+         self.b1 = self.b2 = self.b3 = False
+         self.used_fn: Optional[Callable[[str], bool]] = None          # B2: was a file used in a tool call?
++        self.checker_fn: Optional[Callable[[List[Dict[str, str]]], Awaitable[str]]] = None  # B3: fresh LLM call
+         self.prompt = prompt
+         self.contract_texts: List[tuple[str, str]] = []
+         self.b2_fired = False
++        self.b3_fired = False
+         self._log("init", contract=self.contract, wall_s=self.wall_s)
+ 
+     @property
+@@ -448,6 +478,20 @@ class ContractGate:
+                 msg = self.render_public_checker(unused)
+                 self._log("cl3b_public_checker", unused=unused, message=msg)
+                 return msg
++        if self.b3 and not self.b3_fired and self.checker_fn is not None:
++            self.b3_fired = True
++            try:
++                items = await self.run_checker(obs)
++            except Exception as e:  # noqa: BLE001 - fail open
++                self._log("cl5_error", error=f"{type(e).__name__}: {e}"[:300])
++                return None
++            if items:
++                msg = self.render_checker(items)
++                self._log("cl5_questions", items=items, message=msg)
++                return msg
++            self._log("cl5_clear")
++        return None
++
+     def render_public_checker(self, unused: List[str]) -> str:
+         c = self.contract
+         out = ["[Harness check at DONE: the task provides public checking material you have not used, "
+@@ -468,6 +512,82 @@ class ContractGate:
+         out.append("3. Send DONE again on its own line. This check runs once; it does not judge correctness.")
+         return "\n".join(out)
+ 
++    async def _read_output_heads(self, max_files: int = 8, max_bytes: int = 1500) -> str:
++        roots = self.contract["roots"]
++        cmd = ("for r in " + " ".join(shlex.quote(r) for r in roots) + "; do "
++               "find \"$r\" -maxdepth 2 -type f -size -20M "
++               "\\( -name '*.json' -o -name '*.csv' -o -name '*.txt' -o -name '*.md' -o -name '*.tsv' "
++               "-o -name '*.py' -o -name '*.dat' -o -name '*.gnu' \\) "
++               "-not -path '*/.uv*' -not -path '*/__pycache__/*' 2>/dev/null | head -" + str(max_files) +
++               " | while read f; do echo \"=====FILE $f ($(stat -c %s \"$f\") bytes)\"; head -c " +
++               str(max_bytes) + " \"$f\"; echo; done; done; true")
++        res = await self.vm_exec(cmd, CHECK_TIMEOUT_S)
++        return (res.get("stdout") or "")[:16000]
++
++    async def run_checker(self, obs: Dict[str, Any]) -> List[Dict[str, str]]:
++        """B3: a fresh-context model reads only public task text and the outputs, and lists stated
++        requirements the outputs do not visibly satisfy. It never sees grader code or references."""
++        listing = "\n".join(f"{r}: {_listing(v)}" for r, v in obs["roots"].items())
++        heads = await self._read_output_heads()
++        spec = "\n\n".join(f"### {p}\n{b[:6000]}" for p, b in self.contract_texts)[:14000]
++        system = (
++            "You check a finished task submission against the task's own public text. You see the task "
++            "prompt, public specification files, a listing of the output directory, and the beginning of "
++            "each text output. List requirements that the task text states explicitly about the deliverables "
++            "(file names, formats, columns or keys, units, grids or value ranges, counts, consistency between "
++            "files or fields, or methods it says to use) that the visible outputs violate, or that the excerpt "
++            "cannot show are satisfied. Quote the task text for each. Prefer specific, checkable rules (exact "
++            "grids, value ranges, counts, units, column or key names, cross-file consistency) over generic ones; "
++            "never list an item only because a required file exists but its content is not shown, and never "
++            "list 'follow the spec' or 'the file must contain X' style items. Each item must name a concrete "
++            "command that would reveal a mismatch. The command must test only what the quoted text states: do "
++            "not add conditions the task text does not give (for example an ordering between labels or IDs, a "
++            "numeric range, or a naming rule that the quote does not state); you may use facts the task text "
++            "or the listed file names establish. Keep each command under 1500 characters. Mark an item "
++            "\"violated\" only when the excerpts shown contradict the quote; otherwise use \"unverified\". "
++            "Do not invent requirements, do not judge scientific correctness, and skip anything already "
++            "visibly satisfied. Reply with JSON only: {\"items\": "
++            "[{\"requirement\": str, \"quote\": str, \"status\": \"violated\"|\"unverified\", "
++            "\"how_to_check\": str}]}, at most 4 items, most likely mismatches first. Use an empty list if "
++            "nothing qualifies."
++        )
++        user = (f"## Task prompt\n{self.prompt[:12000]}\n\n## Public specification files\n{spec or '(none)'}"
++                f"\n\n## Output directory listing\n{listing}\n\n## Output file excerpts\n{heads or '(none)'}")
++        raw = await self.checker_fn([{"role": "system", "content": system}, {"role": "user", "content": user}])
++        m = re.search(r"\{.*\}", raw or "", re.S)
++        items = (json.loads(m.group(0)).get("items") if m else []) or []
++        keep = []
++        for it in items[:4]:
++            q = str(it.get("quote") or "")
++            # only keep items whose quote really occurs in the public text (no invented requirements)
++            if q and quote_in_text(q, (self.prompt, spec)):
++                kept = {k: str(it.get(k, ""))[:400] for k in ("requirement", "quote", "status")}
++                # a command is passed whole or not at all: a cut command can't be run (v4 cut at 400/300 chars)
++                cmd = str(it.get("how_to_check") or "")
++                kept["how_to_check"] = cmd if len(cmd) <= CHECK_CMD_MAX else ""
++                if len(cmd) > CHECK_CMD_MAX:
++                    self._log("cl5_cmd_dropped", requirement=kept["requirement"][:120], length=len(cmd))
++                keep.append(kept)
++        self._log("cl5_raw", n_items=len(items), kept=len(keep), raw=(raw or "")[:12000])
++        return keep
++
++    def render_checker(self, items: List[Dict[str, str]]) -> str:
++        out = ["[Harness check at DONE: a second reviewer compared your outputs with the task's stated "
++               "requirements, so the run continues once]", ""]
++        out.append("A separate checker that sees only the public task text and your output files could not "
++                   "confirm these stated requirements from what it saw:")
++        for i, it in enumerate(items, 1):
++            out.append(f"{i}. {it['requirement']} ({it['status']})")
++            out.append(f"   The task text says: \"{it['quote'][:300]}\"")
++            out.extend(render_check_cmd(it))
++        out.append("")
++        out.append("For each item, run a command that shows whether your output meets the quoted requirement. "
++                   "Fix any output that does not, at the required path, and keep outputs that already comply. "
++                   "The checker may be wrong: if an item is already satisfied, show the evidence and move on. "
++                   "The quoted task text is the requirement; where a suggested command tests something the "
++                   "quote does not say, follow the quote. "
++                   "Then send DONE again on its own line. This review runs once and does not judge correctness.")
++        return "\n".join(out)
+ 
+     # ---- CL1b: public contract files re-attached after compaction ----------------
+ 

@@ -1,0 +1,115 @@
+diff --git a/ale_run/agents/ale_claw/deployer.py b/ale_run/agents/ale_claw/deployer.py
+index a5d907e..d3a96e5 100644
+--- a/ale_run/agents/ale_claw/deployer.py
++++ b/ale_run/agents/ale_claw/deployer.py
+@@ -354,6 +354,17 @@ class AleClawDeployer(BaseAgentDeployer):
+                         agent._context_files.append(ContextFile(
+                             path=f"{_p} (public task file named in the prompt; re-attached by the harness)",
+                             content=_body))
++                if cl_flags["CL3B"]:
++                    def _cl_used(basename: str) -> bool:
++                        # B2: did any assistant tool call so far mention this file?
++                        try:
++                            for _line in open(session_mgr.transcript_path, encoding="utf-8"):
++                                if basename in _line and '"role": "assistant"' in _line:
++                                    return True
++                        except OSError:
++                            return True  # fail open: never nag when the transcript is unreadable
++                        return False
++                    cl_gate.used_fn = _cl_used
+             else:
+                 logger.warning("ale-claw: contract layer requested but no exec tool; gate off")
+         agent._cl_gate = cl_gate
+diff --git a/ale_run/agents/ale_claw/harness/contract_layer.py b/ale_run/agents/ale_claw/harness/contract_layer.py
+index 4c431bf..a658db7 100644
+--- a/ale_run/agents/ale_claw/harness/contract_layer.py
++++ b/ale_run/agents/ale_claw/harness/contract_layer.py
+@@ -113,6 +113,12 @@ def extract_contract(prompt: str) -> Dict[str, Any]:
+ 
+     extra = [ln.strip() for ln in lines if _EXTRA_FILES_RE.search(ln)]
+     rules, rule_evidence = extract_format_rules(lines, required)
++    # B2: public checking material named in the prompt (evaluators, validators, output contracts/schemas)
++    checkers = [
++        p for p in found
++        if not any(p == r or p.startswith(r + "/") for r in roots)
++        and _CHECKER_NAME_RE.search(os.path.basename(p))
++    ][:4]
+     return {
+         "roots": roots,
+         "required": required,
+@@ -121,9 +127,15 @@ def extract_contract(prompt: str) -> Dict[str, Any]:
+         "contract_files": contract_files,
+         "rules": rules,
+         "rule_evidence": rule_evidence,
++        "public_checkers": checkers,
++        "checker_evidence": {p: next((ln.strip() for ln in lines if p in ln), "") for p in checkers},
+     }
+ 
+ 
++_CHECKER_NAME_RE = re.compile(
++    r"evaluat\w*\.py$|validat\w*\.py$|verif\w*\.py$|check\w*\.py$|output_contract|output_schema|"
++    r"output\w*schema|schema\w*output", re.IGNORECASE)
++
+ 
+ _IDENT_RE = re.compile(r"^[A-Za-z_][\w./ -]{0,39}$")
+ 
+@@ -369,8 +381,10 @@ class ContractGate:
+         self.cl4_fired: List[float] = []
+         # B1/B2/B3 switches and hooks, set by the deployer (ALE_CL4B, ALE_CL3B, ALE_CL5).
+         self.b1 = self.b2 = self.b3 = False
++        self.used_fn: Optional[Callable[[str], bool]] = None          # B2: was a file used in a tool call?
+         self.prompt = prompt
+         self.contract_texts: List[tuple[str, str]] = []
++        self.b2_fired = False
+         self._log("init", contract=self.contract, wall_s=self.wall_s)
+ 
+     @property
+@@ -408,6 +422,9 @@ class ContractGate:
+         problems = {p: path_problem(obs["paths"].get(p, {})) for p in self.contract["required"]}
+         failing = {p: why for p, why in problems.items() if why}
+         if not failing:
++            extra = await self._post_pass_checks(obs)
++            if extra:
++                return False, extra
+             self._log("accept", reason="all named outputs pass", rejections=self.rejections)
+             return True, None
+         if self.rejections >= MAX_REJECTIONS:
+@@ -419,6 +436,38 @@ class ContractGate:
+         self._log("reject", n=self.rejections, failing=failing, message=msg)
+         return False, msg
+ 
++    # ---- B2 (CL3b) public checker nudge, B3 (CL5) checker agent -------------------
++
++    async def _post_pass_checks(self, obs: Dict[str, Any]) -> Optional[str]:
++        """Run once each after the named outputs pass: B2, then B3. Return a message or None."""
++        if self.b2 and not self.b2_fired and self.used_fn is not None:
++            unused = [p for p in self.contract.get("public_checkers") or []
++                      if not self.used_fn(os.path.basename(p))]
++            if unused:
++                self.b2_fired = True
++                msg = self.render_public_checker(unused)
++                self._log("cl3b_public_checker", unused=unused, message=msg)
++                return msg
++    def render_public_checker(self, unused: List[str]) -> str:
++        c = self.contract
++        out = ["[Harness check at DONE: the task provides public checking material you have not used, "
++               "so the run continues once]", ""]
++        out.append("Your required outputs exist and are well-formed. The task prompt also names these public "
++                   "files for checking outputs, and none of your commands so far has opened or run them:")
++        for p in unused:
++            out.append(f"- `{p}`")
++            ev = (c.get("checker_evidence") or {}).get(p)
++            if ev:
++                out.append(f"  The task prompt names it here: \"{ev[:300]}\"")
++        out.append("")
++        out.append("What to do next:")
++        out.append("1. Read each file. If it is a script, run it on your outputs as its usage text describes; "
++                   "if it is a contract or schema, compare every field, type, unit and file it lists with what "
++                   "you wrote.")
++        out.append("2. Fix anything that does not match, at the required paths.")
++        out.append("3. Send DONE again on its own line. This check runs once; it does not judge correctness.")
++        return "\n".join(out)
++
+ 
+     # ---- CL1b: public contract files re-attached after compaction ----------------
+ 
