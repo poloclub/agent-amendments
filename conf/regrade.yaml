@@ -1,0 +1,17 @@
+# Config for `ale-amend regrade`: rescore frozen outputs with the original and the amended graders.
+#   ale-amend regrade cases=plans/g_regrade.csv archive=/var/tmp/ale-task-data-v1.1 out=regrade/g.csv
+defaults:
+  - grader@original: original
+  - grader@patched: patched
+  - _self_
+cases: ???            # CSV or JSON: run, task, output_dir, recorded[, variant, arm, seed]
+archive: ${oc.env:ALE_TASK_DATA,/var/tmp/ale-task-data-v1.1}
+image: agentslastexam/ale-ubuntu22-docker:v1.1
+docker: true
+network: none
+out: regrade/results.csv
+hydra:
+  run:
+    dir: ${hydra:runtime.cwd}/.hydra_runs/regrade
+  job:
+    chdir: false
