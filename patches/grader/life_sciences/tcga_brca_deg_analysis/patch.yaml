@@ -1,0 +1,19 @@
+id: G.tcga_brca_deg_analysis
+title: Grader fixes for tcga_brca_deg_analysis
+family: grader
+category: life_sciences
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- life_sciences/tcga_brca_deg_analysis
+diffs:
+  default: patch.diff
+fixes:
+- id: G07
+  verdict: confirmed
+  finding: '"Matched samples: 1211 (Tumor: 1097, …)" reads tumor = 1211; "1,097" fails (confirmed)'
+  fix: Bind each number to the adjacent keyword; strip thousands separators
+defect: 'G07: "Matched samples: 1211 (Tumor: 1097, …)" reads tumor = 1211; "1,097" fails (confirmed)'
+fix: 'G07: Bind each number to the adjacent keyword; strip thousands separators'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.

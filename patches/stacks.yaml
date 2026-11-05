@@ -21,3 +21,7 @@ stacks:
     description: P + VM recovery + compaction summary guard, without the contract layer.
     extends: P
     add: [P13]
+  graders:
+    description: The full tree with every adopted grader fix (rescoring frozen outputs; no agent run).
+    extends: full
+    add: [G.ghidra_malware_config_extraction_01, G.tcga_brca_deg_analysis]
