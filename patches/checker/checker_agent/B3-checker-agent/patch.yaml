@@ -1,0 +1,19 @@
+id: B3
+title: Fresh-context checker call at DONE
+family: checker
+category: checker_agent
+status: experimental
+introduced: '2026-11-04'
+flags:
+  ALE_CL5: 1 = on (also switches on the CL3 gate and CL1b loading)
+diffs:
+  default: patch.diff
+depends_on:
+- CL3
+- CL1b
+conflicts_with: []
+defect: Outputs passed the structural gate while missing stated requirements that only a reading of the
+  task text reveals.
+fix: Once at DONE, a fresh-context call to the same model (thinking off) sees only the public prompt,
+  spec files and output heads, and returns up to four stated requirements the outputs violate, each with
+  a verbatim quote that must occur in the public text and a suggested check.
