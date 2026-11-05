@@ -1,0 +1,10 @@
+# P+CL+B with the compaction summary guard on. In the full stack the guard is the
+# earlier implementation, gated by ALE_P13 (renamed ALE_P14 in the P14 stack).
+defaults:
+  - full
+  - _self_
+name: full_p14
+label: P+CL+B+P14
+description: P+CL+B with the compaction summary guard (P14) enabled.
+env:
+  ALE_P13: "1"
