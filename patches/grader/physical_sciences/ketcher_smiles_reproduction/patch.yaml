@@ -1,0 +1,19 @@
+id: G.ketcher_smiles_reproduction
+title: Grader fixes for ketcher_smiles_reproduction
+family: grader
+category: physical_sciences
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- physical_sciences/ketcher_smiles_reproduction
+diffs:
+  default: patch.diff
+fixes:
+- id: G16
+  verdict: plausible
+  finding: UTF-8 BOM or UTF-16 `.smi` rejected (plausible)
+  fix: BOM-aware decoding
+defect: 'G16: UTF-8 BOM or UTF-16 `.smi` rejected (plausible)'
+fix: 'G16: BOM-aware decoding'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.

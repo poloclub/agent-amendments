@@ -1,0 +1,15 @@
+diff --git a/tasks/business_finance/bpmn_supply_disruption_l3/scripts/evaluate_L3.py b/tasks/business_finance/bpmn_supply_disruption_l3/scripts/evaluate_L3.py
+index e3cbe75..13d4590 100644
+--- a/tasks/business_finance/bpmn_supply_disruption_l3/scripts/evaluate_L3.py
++++ b/tasks/business_finance/bpmn_supply_disruption_l3/scripts/evaluate_L3.py
+@@ -1203,7 +1203,9 @@ def _compute_weighted_scores(sections: dict, test_check: dict, compliance_pass:
+     total = a.get("total", 0)
+     scores["A_structural"] = a.get("passed", 0) / total if total > 0 else 0.0
+ 
+-    scores["B_scenarios"] = test_check.get("pass_rate", 0.0)
++    # Pass rate over the staged L3 suite, not over however many entries were submitted.
++    denom = max(test_check.get("total_scenarios", 0), test_check.get("expected_total_scenarios", 0))
++    scores["B_scenarios"] = test_check.get("passed_scenarios", 0) / denom if denom > 0 else 0.0
+ 
+     c = sections.get("C_compliance", {})
+     struct_cov = c.get("structural_coverage", 0.0)
