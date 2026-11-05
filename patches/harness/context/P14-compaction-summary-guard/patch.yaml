@@ -3,11 +3,13 @@ title: 'Compaction summaries: thinking off, empty reply is a failure'
 family: harness
 category: context
 status: experimental
-introduced: '2026-11-03'
+introduced: '2026-11-05'
 flags:
-  ALE_P13: 1 = on (the guard's name at the time)
+  ALE_P14: 1 = on (p14 stack)
+  ALE_P13: 1 = on (full stack, earlier flag name)
 diffs:
   full: patch.full.diff
+  p14: patch.p14.diff
 depends_on: []
 conflicts_with: []
 defect: Compaction summaries came back empty (497 of 611 calls) because the summarizer inherited the main
@@ -15,4 +17,5 @@ defect: Compaction summaries came back empty (497 of 611 calls) because the summ
   "No prior history.", which dropped the task prompt.
 fix: Compaction thinking defaults to off unless configured; an empty summary is a failed attempt (retry,
   then the tier fallback); a truncated summary is logged.
-evidence: 'Every P+CL+B launcher sets ALE_P13=0: the guard is present but off.'
+evidence: In the full stack the same code is gated by ALE_P13 (its first name); every P+CL+B launcher
+  set ALE_P13=0.

@@ -1,0 +1,11 @@
+# P + P13 VM recovery + P14 compaction summary guard, on the P14 stack (no contract layer).
+defaults:
+  - P
+  - _self_
+name: p14
+label: P+P14
+stack: p14
+description: Harness patches with VM recovery and the compaction summary guard.
+env:
+  ALE_P13: "1"        # in this stack: VM recovery after a wedged gather/stage (did not fire in recorded runs)
+  ALE_P14: "1"        # compaction thinking off unless set; an empty summary is a failed attempt
