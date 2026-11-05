@@ -1,0 +1,63 @@
+diff --git a/ale_run/agents/ale_claw/deployer.py b/ale_run/agents/ale_claw/deployer.py
+index 6f97470..a5d907e 100644
+--- a/ale_run/agents/ale_claw/deployer.py
++++ b/ale_run/agents/ale_claw/deployer.py
+@@ -346,6 +346,7 @@ class AleClawDeployer(BaseAgentDeployer):
+                                        events_path=work_dir / "contract_layer_events.jsonl")
+                 cl_gate.cl3 = cl_flags["CL3"] or cl_flags["CL3B"] or cl_flags["CL5"]
+                 cl_gate.cl4 = cl_flags["CL4"] or cl_flags["CL4B"]
++                cl_gate.b1, cl_gate.b2, cl_gate.b3 = cl_flags["CL4B"], cl_flags["CL3B"], cl_flags["CL5"]
+                 if cl_flags["CL1B"] or cl_flags["CL5"]:
+                     cl_gate.contract_texts = await cl_gate.load_contract_files()
+                 if cl_flags["CL1B"]:
+diff --git a/ale_run/agents/ale_claw/harness/contract_layer.py b/ale_run/agents/ale_claw/harness/contract_layer.py
+index 617b794..4c431bf 100644
+--- a/ale_run/agents/ale_claw/harness/contract_layer.py
++++ b/ale_run/agents/ale_claw/harness/contract_layer.py
+@@ -368,6 +368,7 @@ class ContractGate:
+         self.cl4_marks = [0.75, 0.90]
+         self.cl4_fired: List[float] = []
+         # B1/B2/B3 switches and hooks, set by the deployer (ALE_CL4B, ALE_CL3B, ALE_CL5).
++        self.b1 = self.b2 = self.b3 = False
+         self.prompt = prompt
+         self.contract_texts: List[tuple[str, str]] = []
+         self._log("init", contract=self.contract, wall_s=self.wall_s)
+@@ -466,6 +467,10 @@ class ContractGate:
+         remaining_min = max(0.0, (1 - frac) * self.wall_s / 60)
+         if not failing:
+             self._log("cl4_pass", frac=round(frac, 3))
++            if self.b1:
++                msg = self.render_keep_best(obs, frac, remaining_min)
++                self._log("cl4b_keep_best", frac=round(frac, 3), message=msg)
++                return msg
+             return None
+         prev = getattr(self, "_cl4_prev", None)
+         msg = self.render_checkpoint(obs, failing, frac, remaining_min, prev)
+@@ -473,6 +478,27 @@ class ContractGate:
+         self._log("cl4_checkpoint", frac=round(frac, 3), failing=failing, message=msg)
+         return msg
+ 
++    def render_keep_best(self, obs, frac, remaining_min) -> str:
++        """B1 (CL4b): the outputs exist; make sure they hold the best result so far."""
++        out = [f"[Harness time check: about {remaining_min:.0f} of {self.wall_s / 60:.0f} minutes remain; "
++               "your required outputs are in place]", ""]
++        for r, v in obs["roots"].items():
++            out.append(f"Currently in `{r}`: {_listing(v)}")
++        changed = obs.get("changed_outside") or []
++        if changed:
++            out.append("Files created or changed during this run outside the output directory: "
++                       + ", ".join(f"`{h}`" for h in changed[-12:]) + (" ..." if len(changed) > 12 else ""))
++        out.append("")
++        out.append("When the budget ends, only the files at the required paths count. Before continuing:")
++        out.append("1. Check, by your own evaluation, that each required file holds your best result so far. If "
++                   "a better candidate exists elsewhere (scratch directories, /tmp, an earlier run), copy it to "
++                   "the required path now.")
++        out.append("2. Keep a copy of the current best. Overwrite a required file only with a result you have "
++                   "checked is better; do not let an unfinished or untested experiment replace it near the "
++                   "deadline.")
++        out.append("The harness checks only that the files exist; it does not judge which result is better.")
++        return "\n".join(out)
++
+     def render_checkpoint(self, obs, failing, frac, remaining_min, prev) -> str:
+         c = self.contract
+         used_min = frac * self.wall_s / 60

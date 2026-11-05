@@ -1,0 +1,17 @@
+id: B1
+title: Keep the best result at the required path
+family: checker
+category: keep_best
+status: adopted
+introduced: '2026-11-04'
+flags:
+  ALE_CL4B: 1 = on (also switches on the CL4 time checks)
+diffs:
+  default: patch.diff
+depends_on:
+- CL4
+conflicts_with: []
+defect: Late experiments overwrote a required output with a worse or unfinished result just before the
+  wall.
+fix: At the time checks, when outputs already exist, ask the agent to make sure each required file holds
+  its best result so far and to keep a copy; the agent decides which result is better.
