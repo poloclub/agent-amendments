@@ -1,0 +1,19 @@
+id: G.aerobics_wc2026_portugal_trio_difficulty_scoring
+title: Grader fixes for aerobics_wc2026_portugal_trio_difficulty_scoring
+family: grader
+category: other
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- other/aerobics_wc2026_portugal_trio_difficulty_scoring
+diffs:
+  default: patch.diff
+fixes:
+- id: G11
+  verdict: confirmed
+  finding: '`A101` vs `A 101` (confirmed)'
+  fix: Ignore case, spaces and dots when comparing element codes
+defect: 'G11: `A101` vs `A 101` (confirmed)'
+fix: 'G11: Ignore case, spaces and dots when comparing element codes'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.

@@ -1,0 +1,3 @@
+# The task graders with every adopted fix (patches/grader/**), see `ale-amend catalog --family grader`.
+name: patched
+stack: graders

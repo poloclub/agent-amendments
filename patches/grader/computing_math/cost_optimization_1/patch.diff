@@ -1,0 +1,58 @@
+diff --git a/tasks/computing_math/cost_optimization_1/scripts/score_outputs.py b/tasks/computing_math/cost_optimization_1/scripts/score_outputs.py
+index cd538de..b0b0060 100644
+--- a/tasks/computing_math/cost_optimization_1/scripts/score_outputs.py
++++ b/tasks/computing_math/cost_optimization_1/scripts/score_outputs.py
+@@ -243,6 +243,25 @@ def _same_float(left: float | None, right: float | None, *, tol: float = 1e-6) -
+     return abs(left - right) <= tol
+ 
+ 
++# A CSV value rounded to cents still matches the unrounded JSON value.
++CENT_TOLERANCE = 0.005 + 1e-9
++TOTAL_ROW_LABELS = {"total", "totals", "grand total", "all", "sum"}
++
++
++def _is_total_label_row(row: dict[str, str]) -> bool:
++    resource_id = _normalize_token(row.get("resource_id") or "")
++    labels = {
++        resource_id,
++        _normalize_token(row.get("resource_type") or ""),
++        _normalize_token(row.get("name") or ""),
++    }
++    return (
++        (not resource_id or resource_id in TOTAL_ROW_LABELS)
++        and not _normalize_token(row.get("action") or "")
++        and bool(labels & TOTAL_ROW_LABELS)
++    )
++
++
+ def _validate_summary_csv(
+     summary_rows: list[dict[str, str]],
+     *,
+@@ -261,7 +280,8 @@ def _validate_summary_csv(
+     total_row: dict[str, float] | None = None
+     for row in meaningful_rows:
+         resource_id_raw = (row.get("resource_id") or "").strip()
+-        if not resource_id_raw:
++        is_total_row = _normalize_token(resource_id_raw) == "total" or _is_total_label_row(row)
++        if not resource_id_raw and not is_total_row:
+             return "missing_summary_resource_id", {"row": row}
+ 
+         current_cost = _coerce_float(row.get("current_cost"))
+@@ -270,7 +290,7 @@ def _validate_summary_csv(
+         if current_cost is None or projected_cost is None or monthly_savings is None:
+             return "non_numeric_summary_values", {"row": row}
+ 
+-        if _normalize_token(resource_id_raw) == "total":
++        if is_total_row:
+             if total_row is not None:
+                 return "duplicate_total_row", {}
+             total_row = {
+@@ -327,7 +347,7 @@ def _validate_summary_csv(
+                 },
+             )
+         for field in ("current_monthly_cost", "projected_monthly_cost", "monthly_savings"):
+-            if not _same_float(csv_rec[field], json_rec[field]):
++            if not _same_float(csv_rec[field], json_rec[field], tol=CENT_TOLERANCE):
+                 return (
+                     "summary_json_value_mismatch",
+                     {

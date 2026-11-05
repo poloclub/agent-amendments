@@ -1,0 +1,19 @@
+id: G.bpmn_supply_disruption_l3
+title: Grader fixes for bpmn_supply_disruption_l3
+family: grader
+category: business_finance
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- business_finance/bpmn_supply_disruption_l3
+diffs:
+  default: patch.diff
+fixes:
+- id: G32
+  verdict: confirmed
+  finding: Placeholder scores 0.5624 (credit without work, confirmed)
+  fix: 'Partial: the scenario score divides by all 67 staged scenarios'
+defect: 'G32: Placeholder scores 0.5624 (credit without work, confirmed)'
+fix: 'G32: Partial: the scenario score divides by all 67 staged scenarios'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.

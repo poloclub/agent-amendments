@@ -1,0 +1,21 @@
+id: G.american_option_pricing_ls
+title: Grader fixes for american_option_pricing_ls
+family: grader
+category: business_finance
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- business_finance/american_option_pricing_ls
+diffs:
+  default: patch.diff
+fixes:
+- id: G13
+  verdict: plausible
+  finding: Rounded prices fail 1e-8/1e-6 self-consistency checks (plausible)
+  fix: Those checks compare the agent's own numbers; allow half a unit of the written precision, with
+    a 4-decimal floor
+defect: 'G13: Rounded prices fail 1e-8/1e-6 self-consistency checks (plausible)'
+fix: 'G13: Those checks compare the agent''s own numbers; allow half a unit of the written precision,
+  with a 4-decimal floor'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.

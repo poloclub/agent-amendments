@@ -1,0 +1,81 @@
+diff --git a/tasks/business_finance/american_option_pricing_ls/scripts/score_american_option_outputs.py b/tasks/business_finance/american_option_pricing_ls/scripts/score_american_option_outputs.py
+index 7bf812e..584eaea 100644
+--- a/tasks/business_finance/american_option_pricing_ls/scripts/score_american_option_outputs.py
++++ b/tasks/business_finance/american_option_pricing_ls/scripts/score_american_option_outputs.py
+@@ -5,6 +5,7 @@ from __future__ import annotations
+ import io
+ import json
+ from dataclasses import dataclass, field
++from decimal import Decimal
+ from typing import Any
+ 
+ import numpy as np
+@@ -24,6 +25,9 @@ TIER3_PRICE_TOLERANCE = 0.30
+ GREEK_FACTOR_LIMIT = 3.0
+ BOUNDARY_MIN = 70.0
+ BOUNDARY_MAX = 115.0
++# Coarsest JSON rounding treated as a rounded copy of the agent's own number in
++# the internal-consistency checks (matches the 1e-4 precision Tier 1 requires).
++MIN_WRITTEN_DECIMALS = 4
+ 
+ 
+ @dataclass
+@@ -92,6 +96,16 @@ def _float(value: Any, label: str) -> float:
+     return value
+ 
+ 
++def _rounding_slack(*values: float) -> float:
++    """Sum of half a unit in the last written decimal place of each JSON value."""
++    slack = 0.0
++    for value in values:
++        exponent = Decimal(repr(float(value))).normalize().as_tuple().exponent
++        decimals = min(max(-int(exponent), 0), 17) if isinstance(exponent, int) else 17
++        slack += 0.5 * 10.0 ** -max(decimals, MIN_WRITTEN_DECIMALS)
++    return slack
++
++
+ def _bool(value: Any, label: str) -> bool:
+     if not isinstance(value, bool):
+         raise ValueError(f"{label} must be a boolean")
+@@ -203,7 +217,8 @@ def _validate_boundary(boundary: np.ndarray, tier2: dict[str, Any]) -> TierRepor
+             parsed = _float(json_value, f"tier2.exercise_boundary_sample[{idx}]")
+         except ValueError as exc:
+             return _fail(str(exc))
+-        if not np.isfinite(npy_value) or abs(parsed - float(npy_value)) > 1e-8:
++        tolerance = max(1e-8, _rounding_slack(parsed) + 1e-12)
++        if not np.isfinite(npy_value) or abs(parsed - float(npy_value)) > tolerance:
+             return _fail(f"tier2.exercise_boundary_sample[{idx}] does not match exercise_boundary_tier2.npy")
+ 
+     return _ok(
+@@ -257,7 +272,8 @@ def _validate_tier2(results: dict[str, Any], reference: dict[str, Any], boundary
+         european_mc_from_paths = _float(tier["european_mc_from_paths"], "tier2.european_mc_from_paths")
+         early_exercise_premium = _float(tier["early_exercise_premium"], "tier2.early_exercise_premium")
+         premium_consistency = abs((american_put_price - european_mc_from_paths) - early_exercise_premium)
+-        if premium_consistency > 1e-6:
++        premium_slack = _rounding_slack(american_put_price, european_mc_from_paths, early_exercise_premium)
++        if premium_consistency > max(1e-6, premium_slack + 1e-12):
+             return _fail("tier2.early_exercise_premium is inconsistent with tier2 prices", premium_consistency=premium_consistency)
+         if early_exercise_premium <= 0.5:
+             return _fail("tier2.early_exercise_premium must exceed 0.5", early_exercise_premium=early_exercise_premium)
+@@ -322,7 +338,8 @@ def _validate_tier3(results: dict[str, Any], reference: dict[str, Any]) -> TierR
+         european_mc = _float(tier["european_basket_put_mc"], "tier3.european_basket_put_mc")
+         early_exercise_premium = _float(tier["early_exercise_premium"], "tier3.early_exercise_premium")
+         premium_consistency = abs((american_price - european_mc) - early_exercise_premium)
+-        if premium_consistency > 1e-6:
++        premium_slack = _rounding_slack(american_price, european_mc, early_exercise_premium)
++        if premium_consistency > max(1e-6, premium_slack + 1e-12):
+             return _fail("tier3.early_exercise_premium is inconsistent with basket prices", premium_consistency=premium_consistency)
+         if early_exercise_premium <= 0.0:
+             return _fail("tier3.early_exercise_premium must be positive", early_exercise_premium=early_exercise_premium)
+@@ -349,7 +366,10 @@ def _validate_tier3(results: dict[str, Any], reference: dict[str, Any]) -> TierR
+         s0 = _float_list(tier["S0"], "tier3.S0", 5)
+         implied_weighted_delta_sum = float(sum(w * s * d for w, s, d in zip(weights, s0, deltas)))
+         weighted_delta_sum = _float(tier["weighted_delta_sum"], "tier3.weighted_delta_sum")
+-        if abs(implied_weighted_delta_sum - weighted_delta_sum) > 1e-6:
++        weighted_delta_slack = _rounding_slack(weighted_delta_sum) + sum(
++            abs(w * s) * _rounding_slack(d) for w, s, d in zip(weights, s0, deltas)
++        )
++        if abs(implied_weighted_delta_sum - weighted_delta_sum) > max(1e-6, weighted_delta_slack + 1e-12):
+             return _fail(
+                 "tier3.weighted_delta_sum is inconsistent with weights, S0, and deltas",
+                 weighted_delta_sum_error=abs(implied_weighted_delta_sum - weighted_delta_sum),

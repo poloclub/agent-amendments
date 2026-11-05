@@ -1,0 +1,82 @@
+diff --git a/tasks/health_medicine/nhanes_confounder_sensitivity_analysis/scripts/score_outputs.py b/tasks/health_medicine/nhanes_confounder_sensitivity_analysis/scripts/score_outputs.py
+index 91a30d0..946ddb6 100644
+--- a/tasks/health_medicine/nhanes_confounder_sensitivity_analysis/scripts/score_outputs.py
++++ b/tasks/health_medicine/nhanes_confounder_sensitivity_analysis/scripts/score_outputs.py
+@@ -69,6 +69,10 @@ SUMMARY_FORMULAS = {
+ 
+ SUBSET_NUMERIC_COLUMNS = [column for column in SUBSET_COLUMNS if column != "id"]
+ 
++# 0/1 indicator columns; pandas writes a bool dtype as True/False.
++SUBSET_BOOLEAN_COLUMNS = {"ulcer", "nsaid_current"}
++BOOLEAN_TOKENS = {"true": 1.0, "false": 0.0}
++
+ SUMMARY_COUNT_COLUMNS = ["n", "events"]
+ SUMMARY_STAT_COLUMNS = [
+     "estimate",
+@@ -121,19 +125,25 @@ def _read_csv(text: str) -> tuple[list[str], list[dict[str, str]]]:
+     return list(reader.fieldnames), list(reader)
+ 
+ 
+-def _parse_float(value: str) -> float | None:
++def _parse_float(value: str, *, boolean: bool = False) -> float | None:
+     stripped = value.strip()
+     if stripped == "":
+         return None
++    if boolean and stripped.lower() in BOOLEAN_TOKENS:
++        return BOOLEAN_TOKENS[stripped.lower()]
+     number = float(stripped)
+     if not math.isfinite(number):
+         raise ValueError(f"non-finite numeric value {value!r}")
+     return number
+ 
+ 
+-def _numeric_match(left_raw: str, right_raw: str) -> bool:
+-    left = _parse_float(left_raw)
+-    right = _parse_float(right_raw)
++def _numeric_match(left_raw: str, right_raw: str, *, boolean: bool = False) -> bool:
++    try:
++        left = _parse_float(left_raw, boolean=boolean)
++        right = _parse_float(right_raw, boolean=boolean)
++    except (AttributeError, TypeError, ValueError):
++        # Unparseable, non-finite or absent cells count as a mismatch.
++        return False
+     if left is None or right is None:
+         return left is None and right is None
+     return math.isclose(left, right, rel_tol=NUMERIC_TOLERANCE, abs_tol=NUMERIC_TOLERANCE)
+@@ -164,7 +174,7 @@ def _score_subset_shared_ids(
+         ref_row = ref_by_id[sid]
+         for col in SUBSET_NUMERIC_COLUMNS:
+             total += 1
+-            if _numeric_match(cand_row[col], ref_row[col]):
++            if _numeric_match(cand_row[col], ref_row[col], boolean=col in SUBSET_BOOLEAN_COLUMNS):
+                 matches += 1
+             elif first_mismatch is None:
+                 first_mismatch = {
+@@ -263,6 +273,27 @@ def score_output_bundle(
+     candidate_summary_csv: str,
+     reference_subset_csv: str,
+     reference_summary_csv: str,
++) -> ScoreResult:
++    # Malformed candidate content must yield a score, never an exception.
++    try:
++        return _score_output_bundle(
++            candidate_subset_csv=candidate_subset_csv,
++            candidate_summary_csv=candidate_summary_csv,
++            reference_subset_csv=reference_subset_csv,
++            reference_summary_csv=reference_summary_csv,
++        )
++    except Exception as exc:
++        return ScoreResult(
++            0.0, False, f"scoring_error: {type(exc).__name__}: {exc}", "scoring_error", {}
++        )
++
++
++def _score_output_bundle(
++    *,
++    candidate_subset_csv: str,
++    candidate_summary_csv: str,
++    reference_subset_csv: str,
++    reference_summary_csv: str,
+ ) -> ScoreResult:
+     # Hard prerequisite: parse + schema ------------------------------------------
+     try:

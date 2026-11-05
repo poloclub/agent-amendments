@@ -1,0 +1,21 @@
+id: G.nhanes_confounder_sensitivity_analysis
+title: Grader fixes for nhanes_confounder_sensitivity_analysis
+family: grader
+category: health_medicine
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- health_medicine/nhanes_confounder_sensitivity_analysis
+diffs:
+  default: patch.diff
+fixes:
+- id: G09
+  verdict: confirmed
+  finding: '`True`/`False` indicators raise out of the scorer (confirmed)'
+  fix: Accept true/false in the two 0/1 indicator columns; unparseable cells count as mismatches; the
+    scorer never raises
+defect: 'G09: `True`/`False` indicators raise out of the scorer (confirmed)'
+fix: 'G09: Accept true/false in the two 0/1 indicator columns; unparseable cells count as mismatches;
+  the scorer never raises'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.
