@@ -1,0 +1,12 @@
+# Repair mode (experimental): seed a previous attempt's outputs, let the B3 checker
+# review them, and start from the original prompt plus one harness message.
+# Set ALE_REPAIR_SEED to the frozen output directory of the attempt to repair.
+defaults:
+  - full_b3
+  - _self_
+name: repair
+label: Repair
+description: B3 checker review of a seeded attempt, then a repair run.
+env:
+  ALE_REPAIR: "1"
+  ALE_REPAIR_SEED: ${oc.env:ALE_REPAIR_SEED,""}

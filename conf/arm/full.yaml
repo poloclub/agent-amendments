@@ -1,0 +1,13 @@
+# P+CL+B (called FULL in run records): harness patches, contract layer and the
+# two adopted checker features together. This is the patched arm of the main study;
+# the flag set is exactly the frozen FULL launcher's. P14, B3 and repair mode are off.
+defaults:
+  - CL
+  - _self_
+name: full
+label: P+CL+B
+stack: full
+description: P set + CL1/CL1b/CL3/CL4 + B1/B2, P14 off.
+env:
+  ALE_CL4B: "1"       # B1 keep-best: at the time checks, keep the best result at the required path
+  ALE_CL3B: "1"       # B2 public checker: point the agent to an unused evaluator/validator named in the prompt
