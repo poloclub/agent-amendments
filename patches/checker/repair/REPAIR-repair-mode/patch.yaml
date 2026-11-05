@@ -1,0 +1,17 @@
+id: REPAIR
+title: 'Repair mode: checker review of a seeded attempt'
+family: checker
+category: repair
+status: experimental
+introduced: '2026-11-05'
+flags:
+  ALE_REPAIR: 1 = on (with ALE_CL5)
+  ALE_REPAIR_SEED: frozen output directory to seed
+diffs:
+  default: patch.diff
+depends_on:
+- B3
+conflicts_with: []
+defect: A finished attempt with fixable gaps had to be rerun from scratch.
+fix: Seed the previous attempt's outputs into the output root, run the B3 checker once, and start from
+  the original prompt plus one harness message listing the checker's quoted items and what to do.
