@@ -1,0 +1,3 @@
+# Labelled prompt variant GPV2b (patches/prompt/GPV2b-linux), compared in its own study.
+name: gpv2b
+patches: [GPV2b]

@@ -1,0 +1,3 @@
+# Labelled prompt variant GPV4 (patches/prompt/GPV4-basel), compared in its own study.
+name: gpv4
+patches: [GPV4]

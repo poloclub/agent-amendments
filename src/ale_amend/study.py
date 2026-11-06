@@ -34,7 +34,7 @@ def job_dir(cfg: DictConfig) -> Path:
         from hydra.core.hydra_config import HydraConfig
         return Path(HydraConfig.get().runtime.output_dir)
     except Exception:  # composed outside a Hydra app (tests, notebooks)
-        return Path(cfg.paths.runs) / cfg.study / cfg.arm.variant / cfg.model.name / f"s{cfg.seed}"
+        return Path(cfg.paths.runs) / cfg.study / cfg.arm.variant / cfg.prompt.name / cfg.model.name / f"s{cfg.seed}"
 
 
 def specs(cfg: DictConfig) -> Iterator[RunSpec]:
@@ -50,7 +50,8 @@ def specs(cfg: DictConfig) -> Iterator[RunSpec]:
         yield RunSpec(study=cfg.study, arm=arm, task=task, seed=int(cfg.seed), wall_time_s=int(cfg.wall_time_s),
                       model=model, harness=harness, sandbox=sandbox, data=data,
                       run_dir=base / task.replace("/", "__"),
-                      experiment=_plain(cfg.get("experiment_overrides")))
+                      experiment=_plain(cfg.get("experiment_overrides")),
+                      prompt=cfg.prompt.name, prompt_patches=list(cfg.prompt.patches))
 
 
 def run_study(cfg: DictConfig, runner: Runner | None = None) -> list[dict]:

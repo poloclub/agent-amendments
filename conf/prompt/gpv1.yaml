@@ -1,0 +1,3 @@
+# Labelled prompt variant GPV1 (patches/prompt/GPV1-gillespie-ff5), compared in its own study.
+name: gpv1
+patches: [GPV1]

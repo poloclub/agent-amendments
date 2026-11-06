@@ -4,12 +4,13 @@
 #   ale-amend run arm=U task=health_medicine/nhanes_confounder_sensitivity_analysis dry_run=true
 #   ale-amend run -m +experiment=main_study model=gemma4_31b
 defaults:
-  - arm: U
+  - arm: full
   - model: qwen3_8_27b_fp8
   - harness: ale_claw
   - sandbox: docker
   - task_set: scope79
   - data: hf_pinned
+  - prompt: official
   - _self_
 
 study: adhoc            # top-level directory under paths.runs
@@ -25,9 +26,9 @@ paths:
 
 hydra:
   run:
-    dir: ${paths.runs}/${study}/${arm.variant}/${model.name}/s${seed}
+    dir: ${paths.runs}/${study}/${arm.variant}/${prompt.name}/${model.name}/s${seed}
   sweep:
     dir: ${paths.runs}/${study}
-    subdir: ${arm.variant}/${model.name}/s${seed}
+    subdir: ${arm.variant}/${prompt.name}/${model.name}/s${seed}
   job:
     chdir: false
