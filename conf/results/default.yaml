@@ -1,0 +1,5 @@
+# Unpatched vs P+CL+B, as in the main study.
+baseline: U
+treatment: full
+seed_cap: 5            # seeds above the cap stay on disk and out of comparisons
+gain_threshold: 0.03   # |Δ| above this without a traced mechanism is "Variance" / "Lower"
