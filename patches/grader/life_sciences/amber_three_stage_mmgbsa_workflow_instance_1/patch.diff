@@ -1,0 +1,75 @@
+diff --git a/tasks/life_sciences/amber_three_stage_mmgbsa_workflow_instance_1/scripts/workflow_checks.py b/tasks/life_sciences/amber_three_stage_mmgbsa_workflow_instance_1/scripts/workflow_checks.py
+index cab5c7d..702dde9 100644
+--- a/tasks/life_sciences/amber_three_stage_mmgbsa_workflow_instance_1/scripts/workflow_checks.py
++++ b/tasks/life_sciences/amber_three_stage_mmgbsa_workflow_instance_1/scripts/workflow_checks.py
+@@ -23,6 +23,9 @@ RECEPTOR = frozenset(range(1, 300))
+ LIGAND = frozenset(range(300, 965))
+ COMPLEX = RECEPTOR | LIGAND
+ STAGED_TRAJECTORY = "staged:trajectory"
++# tleap saveamberparm writes the same ASCII coordinates under these names as under
++# .inpcrd; they are accepted when this workflow's tleap build produced the file.
++COORDINATE_EXTENSIONS = (".rst7", ".crd", ".rst")
+ 
+ 
+ class _StageShell(Shell):
+@@ -270,10 +273,14 @@ def _topology_commands(commands: list, roles: dict[str, frozenset]) -> None:
+                     if words[0].lower() == "quit":
+                         break
+                     if words[0].lower() == "source":
+-                        force_field = (
+-                            len(words) == 2
+-                            and posixpath.basename(words[1]) == "leaprc.protein.ff14SB"
+-                        )
++                        # Keep ff14SB once sourced; only another protein force field
++                        # (or a malformed source) replaces it. Water/ion/GAFF leaprc
++                        # files do not change the protein parameters.
++                        leaprc = posixpath.basename(words[1]) if len(words) == 2 else ""
++                        if leaprc == "leaprc.protein.ff14SB":
++                            force_field = True
++                        elif not leaprc or leaprc.startswith(("leaprc.protein.", "leaprc.ff")):
++                            force_field = False
+                     if (
+                         len(words) >= 3
+                         and words[0].lower() == "set"
+@@ -302,7 +309,8 @@ def check_workflow(files: dict[str, str]) -> list[str]:
+         if name not in files:
+             continue
+         text = files[name]
+-        if not text.startswith(("#!/bin/bash\n", "#!/usr/bin/env bash\n")):
++        # /bin/bash may carry option flags (e.g. the SLURM login-shell idiom "-l")
++        if not re.match(r"#!(?:/bin/bash(?:[ \t]+-[A-Za-z]+)*|/usr/bin/env bash)[ \t]*\n", text):
+             errors.append(f"{name}:missing bash shebang")
+         prefix = []
+         for line in text.splitlines():
+@@ -346,9 +354,14 @@ def check_workflow(files: dict[str, str]) -> list[str]:
+                     raise ContractError("MD topology product is missing or overwritten")
+                 if previous_restart is not None and coordinates != previous_restart:
+                     raise ContractError("broken restart handoff between MD stages")
++                start = posixpath.basename(flags["-c"])
+                 if (
+                     previous_restart is None
+-                    and posixpath.basename(flags["-c"]) != SYSTEM_BASENAME + ".inpcrd"
++                    and start != SYSTEM_BASENAME + ".inpcrd"
++                    and (
++                        start not in {SYSTEM_BASENAME + suffix for suffix in COORDINATE_EXTENSIONS}
++                        or command.products.get(coordinates) != "tleap:coordinates"
++                    )
+                 ):
+                     raise ContractError("incorrect starting coordinates")
+                 coordinate_kind = "pmemd.cuda:restart" if previous_restart else "tleap:coordinates"
+@@ -363,11 +376,10 @@ def check_workflow(files: dict[str, str]) -> list[str]:
+                 if content is not None:
+                     params = namelists(content).get("cntrl", {})
+                     mode = number(params.get("imin", 0))
+-                    if (
+-                        mode not in {0, 1}
+-                        or number(params.get("ntb", 1)) != 0
+-                        or number(params.get("igb", 0)) not in {1, 2, 5, 7, 8}
+-                    ):
++                    igb = number(params.get("igb", 0))
++                    # Amber defaults ntb to 0 when igb > 0
++                    ntb = number(params.get("ntb", 0 if igb is not None and igb > 0 else 1))
++                    if mode not in {0, 1} or ntb != 0 or igb not in {1, 2, 5, 7, 8}:
+                         raise ContractError("incorrect implicit-solvent MD stage")
+                     length = number(params.get("maxcyc" if mode else "nstlim", 1))
+                     if length is None or length <= 0 or not length.is_integer():

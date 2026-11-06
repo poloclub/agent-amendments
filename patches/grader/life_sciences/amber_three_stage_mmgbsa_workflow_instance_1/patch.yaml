@@ -1,0 +1,31 @@
+id: G.amber_three_stage_mmgbsa_workflow_instance_1
+title: Grader fixes for amber_three_stage_mmgbsa_workflow_instance_1
+family: grader
+category: life_sciences
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- life_sciences/amber_three_stage_mmgbsa_workflow_instance_1
+diffs:
+  default: patch.diff
+fixes:
+- id: G06
+  verdict: confirmed
+  finding: Later `source` resets the ff14SB flag; `.rst7` coordinates rejected (both confirmed)
+  fix: Keep ff14SB until another protein force field is sourced; accept `.rst7/.crd/.rst` written by this
+    workflow's tleap
+- id: G20
+  verdict: plausible
+  finding: Implicit `ntb` with `igb=8` rejected (plausible)
+  fix: Default `ntb` to 0 when `igb > 0`, Amber's rule
+- id: H21a
+  verdict: confirmed
+  finding: '`#!/bin/bash -l` rejected'
+  fix: Allow option flags after `/bin/bash`
+defect: 'G06: Later `source` resets the ff14SB flag; `.rst7` coordinates rejected (both confirmed); G20:
+  Implicit `ntb` with `igb=8` rejected (plausible); H21a: `#!/bin/bash -l` rejected'
+fix: 'G06: Keep ff14SB until another protein force field is sourced; accept `.rst7/.crd/.rst` written
+  by this workflow''s tleap; G20: Default `ntb` to 0 when `igb > 0`, Amber''s rule; H21a: Allow option
+  flags after `/bin/bash`'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.

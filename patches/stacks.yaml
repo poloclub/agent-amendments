@@ -40,8 +40,10 @@ stacks:
       - G.nhanes_confounder_sensitivity_analysis
       - G.public_health_mask_mandate_ratio
       - G.sa_aki_phenotyping
+      - G.amber_three_stage_mmgbsa_workflow_instance_1
       - G.cell_tracking_instance_1
       - G.tcga_brca_deg_analysis
       - G.tms_marrow_cell_type_annotation_instance_1
       - G.aerobics_wc2026_portugal_trio_difficulty_scoring
       - G.ketcher_smiles_reproduction
+      - G.butterfly_flap_animation
