@@ -1,0 +1,13 @@
+# @package _global_
+# Labelled prompt variants against the official prompt: same tree, flags and seeds.
+# Each variant patches only its own tasks' prompts; run each on its tasks, e.g.
+#   ale-amend run +experiment=prompt_variants task=physical_sciences/gillespie_gene_regulatory_network
+study: prompt_variants
+defaults:
+  - override /arm: full
+hydra:
+  mode: MULTIRUN
+  sweeper:
+    params:
+      prompt: official,gpv1
+      seed: 1,2,3
