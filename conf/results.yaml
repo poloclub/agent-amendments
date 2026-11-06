@@ -1,0 +1,15 @@
+# Config for `ale-amend results`: pair runs by seed and write the tables.
+#   ale-amend results roots=[runs/main_study] out=results/main_study
+#   ale-amend results results=hosted_api roots=[runs/hosted_api]
+defaults:
+  - results: default
+  - task_set: scope79
+  - _self_
+roots: ???
+out: results
+annotations: null     # optional annotations.yaml (0*, contaminated, traced_gain, grader_fix, excluded)
+hydra:
+  run:
+    dir: ${out}/.hydra_runs/results
+  job:
+    chdir: false
