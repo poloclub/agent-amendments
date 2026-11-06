@@ -1,0 +1,24 @@
+id: G.dit_pipeline_cfg_alignment_fid_256_001
+title: Grader fixes for dit_pipeline_cfg_alignment_fid_256_001
+family: grader
+category: computing_math
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- computing_math/dit_pipeline_cfg_alignment_fid_256_001
+diffs:
+  default: patch.diff
+fixes:
+- id: G02
+  verdict: confirmed
+  finding: Stub lacks real diffusers import paths (confirmed)
+  fix: Register the stubs at every public path
+- id: H22
+  verdict: plausible
+  finding: Dummy scheduler and transformer reject real keyword arguments
+  fix: Accept the DDPMScheduler and DiT keywords
+defect: 'G02: Stub lacks real diffusers import paths (confirmed); H22: Dummy scheduler and transformer
+  reject real keyword arguments'
+fix: 'G02: Register the stubs at every public path; H22: Accept the DDPMScheduler and DiT keywords'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.
