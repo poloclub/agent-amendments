@@ -1,0 +1,36 @@
+diff --git a/tasks/visual_media/butterfly_flap_animation/main.py b/tasks/visual_media/butterfly_flap_animation/main.py
+index 47d439e..cbe4528 100644
+--- a/tasks/visual_media/butterfly_flap_animation/main.py
++++ b/tasks/visual_media/butterfly_flap_animation/main.py
+@@ -144,6 +144,13 @@ What to do:
+ 6. Move the butterfly along a smooth curved 2.5D-style path through the frame with at least 2 Y-direction turning points.
+ 7. Keep the butterfly texture recognizably tied to the source image at fully open moments.
+ 8. Use a plain dark or black background so the butterfly motion remains clear.
++   "Dark" means a uniform background whose grayscale level is at most 64 on the
++   0-255 scale (for example black, or RGB(40,40,40)). The scorer takes the
++   background level as the median gray of the frame's border pixels and finds
++   the butterfly as pixels that differ from it by more than 25 gray levels. A
++   lighter background is not recognised as background. The butterfly must be
++   found as a region larger than 1000 pixels in at least 85% of frames;
++   otherwise the video scores 0.
+ 
+ Export requirements:
+ - Export one H.264 MP4.
+diff --git a/tasks/visual_media/butterfly_flap_animation/task_spec.md b/tasks/visual_media/butterfly_flap_animation/task_spec.md
+index 9d789a7..860d6f6 100644
+--- a/tasks/visual_media/butterfly_flap_animation/task_spec.md
++++ b/tasks/visual_media/butterfly_flap_animation/task_spec.md
+@@ -21,6 +21,13 @@ moving along a smooth curved path in a 2.5D-style composition. You may use any s
+ 7. Avoid abrupt jumps in position or velocity.
+ 8. Keep the butterfly texture recognizably identical to the source image, especially on open-wing frames.
+ 9. Use a plain dark or black background so the butterfly motion remains clear.
++   "Dark" means a uniform background whose grayscale level is at most 64 on the
++   0-255 scale (for example black, or RGB(40,40,40)). The scorer takes the
++   background level as the median gray of the frame's border pixels and finds the
++   butterfly as pixels that differ from it by more than 25 gray levels. A lighter
++   background is not recognised as background. The butterfly must be found as a
++   region larger than 1000 pixels in at least 85% of frames; otherwise the video
++   scores 0.
+ 
+ ## Export Requirements
+ 
