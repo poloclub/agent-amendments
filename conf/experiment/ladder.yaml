@@ -1,0 +1,10 @@
+# @package _global_
+# The cumulative ladder: U -> P -> CL -> P+CL+B, seed 1.
+study: ladder
+task: all
+hydra:
+  mode: MULTIRUN
+  sweeper:
+    params:
+      arm: U,P,CL,full
+      seed: 1
