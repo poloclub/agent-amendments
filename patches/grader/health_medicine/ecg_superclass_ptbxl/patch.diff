@@ -1,0 +1,61 @@
+diff --git a/tasks/health_medicine/ecg_superclass_ptbxl/scripts/score_predictions.py b/tasks/health_medicine/ecg_superclass_ptbxl/scripts/score_predictions.py
+index 9d8187d..cc42b45 100644
+--- a/tasks/health_medicine/ecg_superclass_ptbxl/scripts/score_predictions.py
++++ b/tasks/health_medicine/ecg_superclass_ptbxl/scripts/score_predictions.py
+@@ -4,6 +4,7 @@ from __future__ import annotations
+ 
+ import csv
+ import io
++import re
+ from dataclasses import asdict, dataclass
+ 
+ 
+@@ -21,13 +22,18 @@ class ScoreResult:
+ 
+ 
+ def _parse_csv(text: str) -> tuple[list[str], list[dict[str, str]]]:
+-    reader = csv.DictReader(io.StringIO(text))
++    # A UTF-8 byte-order mark (utf-8-sig, PowerShell 5.1) is not part of the header.
++    reader = csv.DictReader(io.StringIO(text.removeprefix("\ufeff")))
+     fieldnames = reader.fieldnames or []
+     return fieldnames, list(reader)
+ 
+ 
++_BINARY_RE = re.compile(r"[01](\.0+)?")
++
++
+ def _is_binary(value: str) -> bool:
+-    return value in {"0", "1"}
++    # Integer-valued floats ("1.0", pandas' float-column output) are the same 0/1.
++    return value is not None and _BINARY_RE.fullmatch(value) is not None
+ 
+ 
+ def _f1(agent_values: list[int], reference_values: list[int]) -> float:
+@@ -98,7 +104,8 @@ def score_prediction_tables(
+             row_count=len(agent_rows),
+         )
+ 
+-    if agent_ids != reference_ids:
++    # The prompt fixes the ID set, not the row order: align agent rows to the reference.
++    if set(agent_ids) != set(reference_ids):
+         return ScoreResult(
+             score=0.0,
+             macro_f1=0.0,
+@@ -107,6 +114,8 @@ def score_prediction_tables(
+             per_label_f1={},
+             row_count=len(agent_rows),
+         )
++    agent_by_id = {row["ecg_id"]: row for row in agent_rows}
++    agent_rows = [agent_by_id[ecg_id] for ecg_id in reference_ids]
+ 
+     for row in agent_rows:
+         for label in expected_labels:
+@@ -122,7 +131,7 @@ def score_prediction_tables(
+ 
+     per_label_f1: dict[str, float] = {}
+     for label in expected_labels:
+-        agent_values = [int(row[label]) for row in agent_rows]
++        agent_values = [int(float(row[label])) for row in agent_rows]
+         reference_values = [int(row[label]) for row in reference_rows]
+         per_label_f1[label] = _f1(agent_values, reference_values)
+ 

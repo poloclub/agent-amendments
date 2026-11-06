@@ -1,0 +1,19 @@
+id: G.ecg_superclass_ptbxl
+title: Grader fixes for ecg_superclass_ptbxl
+family: grader
+category: health_medicine
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- health_medicine/ecg_superclass_ptbxl
+diffs:
+  default: patch.diff
+fixes:
+- id: H06+H07
+  verdict: '(a) confirmed: prompt says "row set"; (b, c) plausible'
+  finding: Row order enforced; only literal `0`/`1`; BOM
+  fix: Compare the ID set, then align by ID; accept `1.0`; strip BOM
+defect: 'H06+H07: Row order enforced; only literal `0`/`1`; BOM'
+fix: 'H06+H07: Compare the ID set, then align by ID; accept `1.0`; strip BOM'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.

@@ -1,0 +1,61 @@
+diff --git a/tasks/health_medicine/flusight_offline_hosp_forecast_2024_12_14/scripts/score_outputs.py b/tasks/health_medicine/flusight_offline_hosp_forecast_2024_12_14/scripts/score_outputs.py
+index bfd5750..36be16d 100644
+--- a/tasks/health_medicine/flusight_offline_hosp_forecast_2024_12_14/scripts/score_outputs.py
++++ b/tasks/health_medicine/flusight_offline_hosp_forecast_2024_12_14/scripts/score_outputs.py
+@@ -3,8 +3,10 @@
+ from __future__ import annotations
+ 
+ import argparse
++import csv
+ import importlib.util
+ import json
++import re
+ from pathlib import Path
+ from typing import Any
+ 
+@@ -18,6 +20,36 @@ def _load_module(module_path: Path):
+     return module
+ 
+ 
++INTEGER_FIELDS = ("point", "lower_95", "upper_95")
++_INTEGRAL_FLOAT_RE = re.compile(r"([0-9]+)\.0+")
++
++
++def _integral_floats_as_ints(submission_path: Path) -> Path:
++    """Rewrite integer-valued floats ("123.0", pandas' float-column output) in the
++    integer forecast fields as integers; anything else is left for the evaluator."""
++    try:
++        with submission_path.open("r", encoding="utf-8", newline="") as f:
++            rows = list(csv.reader(f))
++    except (OSError, UnicodeDecodeError, csv.Error):
++        return submission_path
++    if not rows:
++        return submission_path
++    columns = [i for i, name in enumerate(rows[0]) if name in INTEGER_FIELDS]
++    changed = False
++    for row in rows[1:]:
++        for i in columns:
++            match = _INTEGRAL_FLOAT_RE.fullmatch(row[i]) if i < len(row) else None
++            if match:
++                row[i] = match.group(1)
++                changed = True
++    if not changed:
++        return submission_path
++    normalized_path = submission_path.with_name(submission_path.stem + "_int_normalized.csv")
++    with normalized_path.open("w", encoding="utf-8", newline="") as f:
++        csv.writer(f, lineterminator="\n").writerows(rows)
++    return normalized_path
++
++
+ def score_submission_bundle(
+     *,
+     submission_path: Path,
+@@ -26,7 +58,7 @@ def score_submission_bundle(
+     scoring_baseline_path: Path,
+ ) -> dict[str, Any]:
+     evaluator_module = _load_module(evaluator_script_path)
+-    raw_result = evaluator_module.evaluate(submission_path, truth_path)
++    raw_result = evaluator_module.evaluate(_integral_floats_as_ints(submission_path), truth_path)
+     baseline = json.loads(scoring_baseline_path.read_text(encoding="utf-8"))
+     baseline_wis = float(
+         baseline["naive_baseline_metrics"]["primary_metric_mean_wis_95_excluding_us"]

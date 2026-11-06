@@ -31,10 +31,15 @@ stacks:
       - G.cost_optimization_1
       - G.ghidra_malware_config_extraction_01
       - G.newyear_keygen2
+      - G.ecg_rhythm_conduction_ptbxl
+      - G.ecg_superclass_ptbxl
+      - G.flusight_offline_hosp_forecast_2024_12_14
       - G.microdicom_nih_cxr_reader_adjudication
       - G.nhanes_confounder_sensitivity_analysis
+      - G.public_health_mask_mandate_ratio
       - G.sa_aki_phenotyping
       - G.cell_tracking_instance_1
       - G.tcga_brca_deg_analysis
+      - G.tms_marrow_cell_type_annotation_instance_1
       - G.aerobics_wc2026_portugal_trio_difficulty_scoring
       - G.ketcher_smiles_reproduction

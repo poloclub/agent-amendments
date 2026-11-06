@@ -1,0 +1,19 @@
+id: G.tms_marrow_cell_type_annotation_instance_1
+title: Grader fixes for tms_marrow_cell_type_annotation_instance_1
+family: grader
+category: life_sciences
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- life_sciences/tms_marrow_cell_type_annotation_instance_1
+diffs:
+  default: patch.diff
+fixes:
+- id: H05
+  verdict: confirmed / plausible
+  finding: Plain-utf-8 decode
+  fix: '`utf-8-sig`'
+defect: 'H05: Plain-utf-8 decode'
+fix: 'H05: `utf-8-sig`'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.
