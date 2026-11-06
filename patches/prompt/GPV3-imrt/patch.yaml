@@ -1,0 +1,13 @@
+id: GPV3
+title: IMRT/matRad prompt note
+family: prompt
+category: variant
+status: experimental
+introduced: '2026-11-06'
+tasks:
+- health_medicine/prostate_imrt_matrad_reproduction
+diffs:
+  default: patch.diff
+defect: A public prompt leaves a requirement the grader enforces unstated or ambiguous.
+fix: A labelled prompt variant that states it. Variants are compared against the official prompt on the
+  same tree, flags and seeds, in their own study.
