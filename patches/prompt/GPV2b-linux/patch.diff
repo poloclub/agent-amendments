@@ -1,0 +1,84 @@
+diff --git a/tasks/business_finance/sec_10k_financial_parsing/main.py b/tasks/business_finance/sec_10k_financial_parsing/main.py
+index 1b8956a..9f8470a 100644
+--- a/tasks/business_finance/sec_10k_financial_parsing/main.py
++++ b/tasks/business_finance/sec_10k_financial_parsing/main.py
+@@ -197,6 +197,9 @@ Format example only; replace every fictional value with your computed answer:
+ Important requirements:
+ - Follow the staged schema and normalization rules exactly.
+ - Use raw USD integers for monetary fields and 2-decimal floats for EPS.
++- Each raw text extraction must contain the full text extracted from every
++  page of that PDF, in page order; do not limit it to selected statements or
++  excerpts.
+ - Do not write outside `{self.remote_output_dir}`.
+ - Do not modify files under `input/`.
+ - The validation rerun should reflect a second deterministic pass over the same
+diff --git a/tasks/computing_math/particle_filter_nonlinear_tracking/main.py b/tasks/computing_math/particle_filter_nonlinear_tracking/main.py
+index 56c152a..8247519 100644
+--- a/tasks/computing_math/particle_filter_nonlinear_tracking/main.py
++++ b/tasks/computing_math/particle_filter_nonlinear_tracking/main.py
+@@ -143,6 +143,12 @@ Requirements:
+   - Tier 1: `max_abs_error_mean < 0.20` and `max_rel_error_variance < 0.35`
+   - Tier 2: `overall_rmse_pos < 1.5`, `overall_rmse_vel < 0.3`, and `mean_ess > 1000`
+   - Tier 3: `overall_rmse_filter_pos < 3.0`, `overall_rmse_smoother_pos < overall_rmse_filter_pos`, and `mean_ess > 500`
++- Synthetic data protocol (the true states and observations you save are checked exactly against this protocol):
++  - In each tier, create `rng = numpy.random.default_rng(24601)` and draw the truth and observations before any filter draws. Array index 0 is x_0 and is observed; no transition precedes it. `N(m, v)` in the spec means mean m and variance v.
++  - Tier 1: `x = rng.normal(0, sqrt(2.0))`; `y[0] = x + rng.normal(0, sqrt(0.5))`; then for each t >= 1: `x = 0.9*x + rng.normal(0, 1.0)`, then `y[t] = x + rng.normal(0, sqrt(0.5))`.
++  - Tier 2: for each t, if t > 0 first `state = F @ state + G @ (sqrt(q) * rng.standard_normal(2))`; then draw the bearing noise `rng.normal(0, 0.02)`, then the range noise `rng.normal(0, 0.5)`.
++  - Tier 3: for each t, if t > 0 first draw `chi2 = rng.chisquare(5)`, then `state = F(omega_prev) @ state + sqrt(5 / chi2) * rng.standard_normal(5) * sqrt(diag(Q))`, then `bias[0] += rng.normal(0, 0.003)` and `bias[1] += rng.normal(0, 0.003)` (both sensors drift every step); then `obs[t] = atan2(y - s_y, x - s_x) + bias[k] + rng.normal(0, 0.02)`. Sensor k = 0 at (0, 0) observes even indices 0, 2, 4, ...; sensor k = 1 at (47.3, 0) observes odd indices. Store observations unwrapped; wrap only residuals.
++- `results.json` is an object with sections `tier1`, `tier2` and `tier3` (include `tier3` when `tier3_results.npz` exists): `tier1` has `max_abs_error_mean` and `max_rel_error_variance`; `tier2` has `overall_rmse_pos`, `overall_rmse_vel`, `num_resampling_events` (integer) and optionally `mean_ess`; `tier3` has `overall_rmse_filter_pos`, `overall_rmse_smoother_pos` and optionally `mean_ess`. Each value must equal the quantity computed from your npz arrays; extra keys are allowed.
+ - Tier 1 and Tier 2 are required for any passing score. Tier 3 upgrades the task from partial credit to full credit.
+ - If you cannot complete Tier 3, still write truthful Tier 1 / Tier 2 outputs and a truthful `results.json` rather than fabricating missing work.
+ - Do not modify files outside `{self.remote_output_dir}`.
+diff --git a/tasks/engineering/sumo_urban_am_peak_calibration/main.py b/tasks/engineering/sumo_urban_am_peak_calibration/main.py
+index b5bac46..9389b91 100644
+--- a/tasks/engineering/sumo_urban_am_peak_calibration/main.py
++++ b/tasks/engineering/sumo_urban_am_peak_calibration/main.py
+@@ -57,6 +57,8 @@ Simulation and reporting contract:
+ - Corridor travel time is the sum of edgeData traveltime values over its edges for the full 0-3600-second horizon. Report corridor statistics over the declared seeds.
+ - Signal cycle is the sum of all phase durations. Each phase split includes its yellow and all-red duration.
+ - Calibrate demand, detector flows, corridor travel times and signal timing against the supplied observations. All reported results must be reproducible from the submitted configuration.
++- From `simulation/sumocfg.sumocfg` the evaluator reads only `<net-file>`, `<route-files>` and `<additional-files>` (relative paths resolve against the sumocfg's directory), then runs SUMO from 0 to 3600 s with its own seeds and output settings. All other sumocfg options (processing, routing, step-length, scale, teleport, random/seed, output and report options) are ignored, and the `file=` outputs of detectors and edgeData in your additional files are redirected. Any setting your results depend on must live in the net, route or additional files themselves.
++- Write signal phase durations (`duration`, `minDur`, `maxDur`) as whole seconds.
+ """
+ 
+ if __name__ not in sys.modules:
+diff --git a/tasks/health_medicine/healthcare_sap_group_sequential_nsclc/main.py b/tasks/health_medicine/healthcare_sap_group_sequential_nsclc/main.py
+index bc31010..d954dbb 100644
+--- a/tasks/health_medicine/healthcare_sap_group_sequential_nsclc/main.py
++++ b/tasks/health_medicine/healthcare_sap_group_sequential_nsclc/main.py
+@@ -119,6 +119,13 @@ Required output filenames:
+ - `power_curve.png`
+ - `boundary_plot.png`
+ 
++Output interface (the evaluator reads these exact names; extra keys and columns are ignored):
++- `sample_size.json`: a JSON object with numeric top-level keys `per_arm_n`, `events_required`, `total_n`, `adjusted_total_n` and `inflation_factor`.
++- `boundaries.csv`: columns `look`, `info_fraction`, `events_at_look`, `efficacy_z_boundary`, `futility_z_boundary`; one row per look with `look` = 1, 2, 3; write `NA` for `futility_z_boundary` at looks without a futility boundary.
++- `multiple_testing.json`: a JSON object with `secondary_endpoints`, a list of objects each with `name` (exactly `PFS`, `ORR` or `DOR`), `hochberg_rank` (integer) and `adjusted_alpha` (number), plus a top-level number `subgroup_bonferroni_alpha`.
++- `power_curve.csv`: columns `hazard_ratio` and `power` (power as a probability between 0 and 1), at least 5 rows in order of increasing `hazard_ratio`, including a row at the protocol's target hazard ratio.
++- `analysis.R` must use the `gsDesign` package and read `protocol.json`.
++
+ Read the protocol and instructions, compute the group-sequential design quantities, document the SAP, and include a reproducible R script. Do not use internet access.
+ """
+ 
+diff --git a/tasks/physical_sciences/glm_lake_calibration/main.py b/tasks/physical_sciences/glm_lake_calibration/main.py
+index 21673d8..6d8212f 100644
+--- a/tasks/physical_sciences/glm_lake_calibration/main.py
++++ b/tasks/physical_sciences/glm_lake_calibration/main.py
+@@ -133,6 +133,17 @@ profiles match the staged observations with RMSE below 1.5 C.
+ 3. Run `{self.glm_run_script}` to generate the simulation output.
+ 4. Save the final simulation NetCDF exactly to `{self.output_file}`.
+ 
++## How It Is Scored
++- Scoring re-runs GLM from your final `{self.glm_config_path}` with the staged
++  wrapper in a clean copy of the inputs; the RMSE comes from that re-run, not
++  from your saved NetCDF. Leave your best configuration in the namelist when
++  you finish, with no background job still editing it.
++- RMSE pairs each observation with the simulated temperature at the same
++  timestamp and the same depth. Simulated depth is 25 minus the layer height,
++  rounded to the nearest metre and averaged within each rounded metre;
++  observation depths are rounded to the nearest metre the same way.
++  Observations with no matching (timestamp, depth) are dropped.
++
+ ## Important Constraints
+ - Only edit `{self.glm_config_path}` and write under `{self.remote_output_dir}`
+ - Do not replace the staged GLM binary

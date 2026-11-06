@@ -1,0 +1,14 @@
+id: GPV1
+title: Gillespie and FF5 prompt notes
+family: prompt
+category: variant
+status: experimental
+introduced: '2026-11-05'
+tasks:
+- business_finance/ff5_public_reconstruction
+- physical_sciences/gillespie_gene_regulatory_network
+diffs:
+  default: patch.diff
+defect: A public prompt leaves a requirement the grader enforces unstated or ambiguous.
+fix: A labelled prompt variant that states it. Variants are compared against the official prompt on the
+  same tree, flags and seeds, in their own study.

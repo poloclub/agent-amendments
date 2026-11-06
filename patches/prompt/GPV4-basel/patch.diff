@@ -1,0 +1,19 @@
+diff --git a/tasks/business_finance/basel_operational_risk_bia_cn/main.py b/tasks/business_finance/basel_operational_risk_bia_cn/main.py
+index b904b75..83de848 100644
+--- a/tasks/business_finance/basel_operational_risk_bia_cn/main.py
++++ b/tasks/business_finance/basel_operational_risk_bia_cn/main.py
+@@ -130,6 +130,14 @@ Classify each of the 60 loss events into one Basel loss event category code
+ Then calculate operational-risk regulatory capital under the Basel Basic
+ Indicator Approach.
+ 
++Business line rule (Basel II, Annex 8 mapping principles): assign each event to
++the business line of the business activity that generated the loss. The
++mapping's `Key_Departments` and `Key_Keywords` are guidance; when they point to
++different business lines, the activity described in the event decides. A loss
++in a support or ancillary function (for example IT, HR, compliance,
++administration, or any department the mapping does not list) goes
++to the business line that function was supporting in the event.
++
+ Write all final files under `{self.remote_output_dir}`:
+ - `classified_events.csv`
+ - `capital_calculation.json`
