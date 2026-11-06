@@ -1,0 +1,19 @@
+id: G.metabase_bi_dashboard_01
+title: Grader fixes for metabase_bi_dashboard_01
+family: grader
+category: business_finance
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- business_finance/metabase_bi_dashboard_01
+diffs:
+  default: patch.diff
+fixes:
+- id: H01
+  verdict: confirmed
+  finding: JSON with UTF-8 BOM
+  fix: Strip one BOM before parsing
+defect: 'H01: JSON with UTF-8 BOM'
+fix: 'H01: Strip one BOM before parsing'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.

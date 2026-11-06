@@ -1,0 +1,25 @@
+id: G.newyear_keygen2
+title: Grader fixes for newyear_keygen2
+family: grader
+category: computing_math
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- computing_math/newyear_keygen2
+diffs:
+  default: patch.diff
+fixes:
+- id: G14
+  verdict: plausible
+  finding: Key recomputed at the evaluator's clock fails across a slot boundary (plausible)
+  fix: Also accept the key for the slot of the key file's write time
+- id: H02
+  verdict: confirmed
+  finding: BOM in key.txt
+  fix: Strip one BOM (on top of G14)
+defect: 'G14: Key recomputed at the evaluator''s clock fails across a slot boundary (plausible); H02:
+  BOM in key.txt'
+fix: 'G14: Also accept the key for the slot of the key file''s write time; H02: Strip one BOM (on top
+  of G14)'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.

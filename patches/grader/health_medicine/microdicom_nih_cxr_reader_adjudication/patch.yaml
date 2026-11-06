@@ -1,0 +1,19 @@
+id: G.microdicom_nih_cxr_reader_adjudication
+title: Grader fixes for microdicom_nih_cxr_reader_adjudication
+family: grader
+category: health_medicine
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- health_medicine/microdicom_nih_cxr_reader_adjudication
+diffs:
+  default: patch.diff
+fixes:
+- id: H03
+  verdict: confirmed
+  finding: TSV header with BOM
+  fix: Strip one BOM
+defect: 'H03: TSV header with BOM'
+fix: 'H03: Strip one BOM'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.

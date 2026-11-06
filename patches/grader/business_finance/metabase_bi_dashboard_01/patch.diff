@@ -1,0 +1,14 @@
+diff --git a/tasks/business_finance/metabase_bi_dashboard_01/scripts/evaluate_metrics.py b/tasks/business_finance/metabase_bi_dashboard_01/scripts/evaluate_metrics.py
+index 44a56e2..85a74f3 100644
+--- a/tasks/business_finance/metabase_bi_dashboard_01/scripts/evaluate_metrics.py
++++ b/tasks/business_finance/metabase_bi_dashboard_01/scripts/evaluate_metrics.py
+@@ -98,6 +98,9 @@ def score_metrics(agent_json_str, ref_json_str):
+ 
+     Returns dict with 'score' (float 0-1) and 'details' (per-field scores).
+     """
++    # Windows PowerShell 5.1 writes UTF-8 with a byte-order mark; drop it.
++    if isinstance(agent_json_str, str):
++        agent_json_str = agent_json_str.removeprefix("\ufeff")
+     try:
+         agent = json.loads(agent_json_str)
+     except (json.JSONDecodeError, TypeError) as exc:

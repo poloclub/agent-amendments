@@ -1,0 +1,14 @@
+diff --git a/tasks/health_medicine/sa_aki_phenotyping/scripts/score_outputs.py b/tasks/health_medicine/sa_aki_phenotyping/scripts/score_outputs.py
+index bfad85d..2c952fa 100644
+--- a/tasks/health_medicine/sa_aki_phenotyping/scripts/score_outputs.py
++++ b/tasks/health_medicine/sa_aki_phenotyping/scripts/score_outputs.py
+@@ -51,7 +51,8 @@ def _empty_result(reason: str, hard_gate: str | None) -> ScoreResult:
+ 
+ 
+ def _read_subject_id_set(csv_text: str, *, strict_single_column: bool) -> tuple[set[int], str | None]:
+-    reader = csv.reader(io.StringIO(csv_text))
++    # A UTF-8 byte-order mark (utf-8-sig, PowerShell 5.1) is not part of the header.
++    reader = csv.reader(io.StringIO(csv_text.removeprefix("\ufeff")))
+     rows = [row for row in reader if any(cell.strip() for cell in row)]
+     if not rows:
+         return set(), "empty_csv"
