@@ -36,8 +36,11 @@ stacks:
       - G.dit_pipeline_cfg_alignment_fid_256_001
       - G.ghidra_malware_config_extraction_01
       - G.newyear_keygen2
+      - G.pcap_enterprise_triage_01
       - G.yi_manuscript_translation_1
+      - G.Analog_Active
       - G.chisel_verilog_alignment_seq_1
+      - G.inner_support_elevation_optimization
       - G.pcb_layout_kicad_1
       - G.ecg_rhythm_conduction_ptbxl
       - G.ecg_superclass_ptbxl
@@ -53,5 +56,7 @@ stacks:
       - G.tms_marrow_cell_type_annotation_instance_1
       - G.aerobics_wc2026_portugal_trio_difficulty_scoring
       - G.ketcher_smiles_reproduction
+      - G.celegans_neuron_tracking
       - G.atwood_2022_measles_vaccine_reproduction
+      - G.atlas_outpost_graybox_navigation
       - G.butterfly_flap_animation
