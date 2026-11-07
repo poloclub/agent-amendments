@@ -1,0 +1,17 @@
+id: P17x
+title: 'Network off: install exact extra pins before the cut'
+family: harness
+category: environment
+status: experimental
+introduced: '2026-11-07'
+flags:
+  ALE_P17_EXTRA: JSON map task -> exact pins
+diffs:
+  netoff: patch.diff
+depends_on:
+- P17b
+conflicts_with: []
+defect: A task's own helper imports a binding at module level that the image lacks, and the task ships
+  no lock.
+fix: While the P17b bridge is up, install only the listed exact pins into the VM user's site for system
+  python3; the added files are recorded.

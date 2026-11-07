@@ -1,0 +1,54 @@
+diff --git a/ale_run/environments/providers/docker.py b/ale_run/environments/providers/docker.py
+index 0ea6f1d..9c86a65 100644
+--- a/ale_run/environments/providers/docker.py
++++ b/ale_run/environments/providers/docker.py
+@@ -214,7 +214,14 @@ async def p17_presync_then_cut(sandbox: SandboxHandle, task_data: Any, emit: Any
+             raise RuntimeError(f"P17b: lock search under {root} failed: {found.stderr[-500:]}")
+         lock_paths = found.stdout.split()
+     locks = []
+-    if lock_paths:
++    # P17b-extra (ALE_P17_EXTRA): exact-pinned packages for this task only.
++    task_key = f"{getattr(task_data, 'domain_name', '')}/{getattr(task_data, 'task_name', '')}"
++    extra_specs = json.loads(os.environ.get("ALE_P17_EXTRA") or "{}").get(task_key, [])
++    for spec_ in extra_specs:
++        if "==" not in spec_:
++            raise RuntimeError(f"P17b-extra: refusing unpinned spec {spec_!r} for {task_key}")
++    extras = []
++    if lock_paths or extra_specs:
+         await _p17_switch(sandbox, "connect", "--gw-priority", "1", "bridge")
+         for lock in lock_paths:
+             project = lock.rsplit("/", 1)[0]
+@@ -231,6 +238,23 @@ async def p17_presync_then_cut(sandbox: SandboxHandle, task_data: Any, emit: Any
+             if sync.returncode != 0:
+                 emit("p17_presync", locks=locks, cut=False)
+                 raise RuntimeError(f"P17b: uv sync --frozen failed for {project} (rc={sync.returncode})")
++        for spec_ in extra_specs:
++            install = await sandbox.run_command(
++                # POSIX sh only: the cua-server exec shell is /bin/sh.
++                "site=$(/usr/bin/python3 -m site --user-site) && mkdir -p \"$site\" && "
++                "ls -1 \"$site\" | sort > /tmp/p17x.before && "
++                "UV_CACHE_DIR=/tmp/p17-extra-cache uv pip install --no-deps "
++                f"--python /usr/bin/python3 --target \"$site\" {shlex.quote(spec_)}; rc=$?; "
++                "rm -rf /tmp/p17-extra-cache; echo P17X_ADDED; "
++                "ls -1 \"$site\" | sort | comm -13 /tmp/p17x.before -; rm -f /tmp/p17x.before; exit $rc",
++                timeout=900,
++            )
++            added = install.stdout.split("P17X_ADDED", 1)[-1].split()
++            extras.append({"spec": spec_, "rc": install.returncode, "added": added,
++                           "tail": (install.stdout + install.stderr)[-1500:]})
++            if install.returncode != 0:
++                emit("p17_presync", locks=locks, extras=extras, cut=False)
++                raise RuntimeError(f"P17b-extra: install of {spec_} failed (rc={install.returncode})")
+         await _p17_switch(sandbox, "disconnect", "bridge")
+     rc, nets, _ = await _run_docker(
+         "inspect", "-f", "{{json .NetworkSettings.Networks}}", name,
+@@ -246,7 +270,8 @@ async def p17_presync_then_cut(sandbox: SandboxHandle, task_data: Any, emit: Any
+         and alive.returncode == 0 and "p17b-alive" in alive.stdout
+         and probe.returncode not in (0, -1)
+     )
+-    emit("p17_presync", locks=locks, cut=ok, networks=attached, egress_probe_rc=probe.returncode)
++    emit("p17_presync", locks=locks, extras=extras, cut=ok, networks=attached,
++         egress_probe_rc=probe.returncode)
+     if not ok:
+         raise RuntimeError(
+             f"P17b: network cut not verified for {name} "

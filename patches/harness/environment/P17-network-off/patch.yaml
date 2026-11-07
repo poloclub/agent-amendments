@@ -1,0 +1,17 @@
+id: P17
+title: 'Enforce the task card''s vm.network.mode: off'
+family: harness
+category: environment
+status: experimental
+introduced: '2026-11-06'
+flags:
+  ALE_P17: 1 = on
+diffs:
+  netoff: patch.diff
+depends_on: []
+conflicts_with: []
+defect: 'Four task cards declare `vm.network.mode: off`, but the loader never reads the field, so every
+  sandbox had open internet; agents downloaded reference labels and annotations.'
+fix: Carry the field through the loader and sandbox spec; attach the container to an isolated bridge (masquerade,
+  no inter-container traffic) while published ports stay on 127.0.0.1. Enforcement sits outside the VM
+  because the agent has passwordless sudo.

@@ -1,0 +1,136 @@
+diff --git a/ale_run/environments/providers/docker.py b/ale_run/environments/providers/docker.py
+index 4294f50..0ea6f1d 100644
+--- a/ale_run/environments/providers/docker.py
++++ b/ale_run/environments/providers/docker.py
+@@ -21,6 +21,7 @@ import logging
+ import os
+ import random
+ import re
++import shlex
+ import time
+ from dataclasses import dataclass
+ from typing import Any
+@@ -178,6 +179,81 @@ async def _p17_ensure_network() -> None:
+         )
+ 
+ 
++def _p17_free_port() -> int:
++    import socket
++    with socket.socket() as sock:
++        sock.bind(("127.0.0.1", 0))
++        return sock.getsockname()[1]
++
++
++async def _p17_switch(sandbox: SandboxHandle, *args: str) -> None:
++    """P17b: change the container's networks; the published host ports must not move."""
++    name = sandbox.metadata["container_name"]
++    rc, _, err = await _run_docker("network", *args, name)
++    if rc != 0:
++        raise RuntimeError(f"P17b: docker network {' '.join(args)} {name} failed: {err}")
++    for internal, key in ((sandbox.metadata["cua_internal_port"], "cua_port"), (_VNC_INTERNAL_PORT, "vnc_port")):
++        port = await _get_host_port(name, internal)
++        if port != sandbox.metadata[key]:
++            raise RuntimeError(f"P17b: {key} moved {sandbox.metadata[key]} -> {port} after network {args[0]}")
++    if not await _wait_cua_ready(sandbox.endpoint):
++        raise RuntimeError(f"P17b: cua-server at {sandbox.endpoint} not ready after network {args[0]}")
++
++
++async def p17_presync_then_cut(sandbox: SandboxHandle, task_data: Any, emit: Any) -> None:
++    """P17b: sync each staged runtime_env from its uv.lock, then drop the bridge."""
++    name = sandbox.metadata["container_name"]
++    lock_paths: list[str] = []
++    if task_data is not None and task_data.domain_name and task_data.task_name:
++        root = f"{sandbox.task_data_root}/{task_data.domain_name}/{task_data.task_name}"
++        found = await sandbox.run_command(
++            f"find {shlex.quote(root)} -maxdepth 5 -path '*/input/runtime_env/uv.lock' | sort",
++            timeout=120,
++        )
++        if found.returncode != 0:
++            raise RuntimeError(f"P17b: lock search under {root} failed: {found.stderr[-500:]}")
++        lock_paths = found.stdout.split()
++    locks = []
++    if lock_paths:
++        await _p17_switch(sandbox, "connect", "--gw-priority", "1", "bridge")
++        for lock in lock_paths:
++            project = lock.rsplit("/", 1)[0]
++            digest = await sandbox.run_command(f"sha256sum {shlex.quote(lock)}", timeout=60)
++            sync = await sandbox.run_command(
++                f"uv sync --frozen --project {shlex.quote(project)}", timeout=1800,
++            )
++            locks.append({
++                "lock": lock,
++                "sha256": digest.stdout.split()[0] if digest.returncode == 0 and digest.stdout else None,
++                "rc": sync.returncode,
++                "tail": (sync.stdout + sync.stderr)[-1500:],
++            })
++            if sync.returncode != 0:
++                emit("p17_presync", locks=locks, cut=False)
++                raise RuntimeError(f"P17b: uv sync --frozen failed for {project} (rc={sync.returncode})")
++        await _p17_switch(sandbox, "disconnect", "bridge")
++    rc, nets, _ = await _run_docker(
++        "inspect", "-f", "{{json .NetworkSettings.Networks}}", name,
++    )
++    attached = sorted(json.loads(nets)) if rc == 0 else None
++    alive = await sandbox.run_command("echo p17b-alive", timeout=60)
++    probe = await sandbox.run_command(
++        "python3 -c \"import socket; socket.create_connection(('pypi.org', 443), 8)\"",
++        timeout=60,
++    )
++    ok = (
++        attached == [_P17_NETWORK]
++        and alive.returncode == 0 and "p17b-alive" in alive.stdout
++        and probe.returncode not in (0, -1)
++    )
++    emit("p17_presync", locks=locks, cut=ok, networks=attached, egress_probe_rc=probe.returncode)
++    if not ok:
++        raise RuntimeError(
++            f"P17b: network cut not verified for {name} "
++            f"(networks={attached}, alive rc={alive.returncode}, egress probe rc={probe.returncode})"
++        )
++
++
+ async def _get_host_port(container_name: str, internal_port: int) -> int:
+     """Inspect the container to find the host port mapped to internal_port."""
+     rc, stdout, stderr = await _run_docker(
+@@ -360,6 +436,13 @@ class DockerProvider(Provider):
+         # P17 (ALE_P17=1): honour task-card vm.network.mode "off" with a
+         # no-NAT bridge. Published ports still reach 127.0.0.1.
+         p17_off = os.environ.get("ALE_P17") == "1" and spec.network_mode == "off"
++        # P17b: fixed host ports survive the bridge connect/disconnect in
++        # p17_presync_then_cut(); 127.0.0.1:0 ports are remapped on each change.
++        p17_presync = p17_off and os.environ.get("ALE_P17_PRESYNC") == "1"
++        if p17_presync:
++            for i, arg in enumerate(run_args):
++                if arg.startswith("127.0.0.1:0:"):
++                    run_args[i] = f"127.0.0.1:{_p17_free_port()}:{arg.rsplit(':', 1)[1]}"
+         if p17_off:
+             await _p17_ensure_network()
+             run_args.extend(["--network", _P17_NETWORK])
+@@ -418,6 +501,8 @@ class DockerProvider(Provider):
+                     "gcs_user_project": gcs_user_project,
+                     "resource_limits": resource_limits,
+                     "p17_network": _P17_NETWORK if p17_off else "default",
++                    "p17_presync": p17_presync,
++                    "cua_internal_port": cua_internal_port,
+                 },
+             )
+         except BaseException:
+diff --git a/ale_run/orchestration/lifecycle.py b/ale_run/orchestration/lifecycle.py
+index fa5f9cc..d45f535 100644
+--- a/ale_run/orchestration/lifecycle.py
++++ b/ale_run/orchestration/lifecycle.py
+@@ -317,6 +317,14 @@ async def run_one_unit(
+             # ============================================================
+             # Phase 2 — agent
+             # ============================================================
++            # P17b (ALE_P17_PRESYNC=1): sync the task's shipped runtime_env from its
++            # uv.lock, then cut the network, before the agent starts.
++            if (env.sandbox.metadata or {}).get("p17_presync"):
++                from ..environments.providers.docker import p17_presync_then_cut
++                env.set_phase("p17_presync")
++                await p17_presync_then_cut(
++                    env.sandbox, task_meta.get("task_data"), writer.emit_event,
++                )
+             env.set_phase("agent_run")
+             agent_name = getattr(config, "name", "agent")
+             host_artifacts_dir = writer.run_dir / "origin_log" / agent_name
