@@ -1,0 +1,29 @@
+diff --git a/tasks/business_finance/sse_northbound_programmatic_trading_01/scripts/score_research_answers.py b/tasks/business_finance/sse_northbound_programmatic_trading_01/scripts/score_research_answers.py
+index b18acb0..3c5773b 100644
+--- a/tasks/business_finance/sse_northbound_programmatic_trading_01/scripts/score_research_answers.py
++++ b/tasks/business_finance/sse_northbound_programmatic_trading_01/scripts/score_research_answers.py
+@@ -10,6 +10,10 @@ from typing import Any
+ 
+ 
+ ALLOWED_CONCLUSIONS = {"yes", "no", "unknown"}
++# The prompt asks q2 as "whether the staged rules provide specific amounts" (No),
++# task_brief.md / question_set.json as "what are the specific amounts" (Unknown).
++# Both state that the amounts are not in the staged rules.
++EQUIVALENT_CONCLUSIONS = {"q2_hft_cost_calculation": ({"no", "unknown"},)}
+ ASCII_WORD_RE = re.compile(r"[A-Za-z]+(?:'[A-Za-z]+)?")
+ 
+ 
+@@ -85,7 +89,12 @@ def _score_question(
+     if normalized_conclusion not in ALLOWED_CONCLUSIONS:
+         breakdown["notes"].append("conclusion is missing or invalid")
+         return breakdown
+-    if normalized_conclusion != str(spec["expected_conclusion"]).lower():
++    expected_conclusion = str(spec["expected_conclusion"]).lower()
++    accepted_conclusions = {expected_conclusion}
++    for group in EQUIVALENT_CONCLUSIONS.get(key, ()):
++        if expected_conclusion in group:
++            accepted_conclusions |= group
++    if normalized_conclusion not in accepted_conclusions:
+         breakdown["notes"].append("conclusion does not match the canonical answer")
+         return breakdown
+     breakdown["conclusion_correct"] = True

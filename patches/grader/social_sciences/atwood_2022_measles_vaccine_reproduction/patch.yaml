@@ -1,0 +1,19 @@
+id: G.atwood_2022_measles_vaccine_reproduction
+title: Grader fixes for atwood_2022_measles_vaccine_reproduction
+family: grader
+category: social_sciences
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- social_sciences/atwood_2022_measles_vaccine_reproduction
+diffs:
+  default: patch.diff
+fixes:
+- id: H14
+  verdict: plausible (case and whitespace only)
+  finding: Exact, case-sensitive outcome labels
+  fix: Compare ignoring case and whitespace
+defect: 'H14: Exact, case-sensitive outcome labels'
+fix: 'H14: Compare ignoring case and whitespace'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.

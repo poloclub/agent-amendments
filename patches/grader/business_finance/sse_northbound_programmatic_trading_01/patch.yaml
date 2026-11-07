@@ -1,0 +1,19 @@
+id: G.sse_northbound_programmatic_trading_01
+title: Grader fixes for sse_northbound_programmatic_trading_01
+family: grader
+category: business_finance
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- business_finance/sse_northbound_programmatic_trading_01
+diffs:
+  default: patch.diff
+fixes:
+- id: H19
+  verdict: confirmed
+  finding: Q2 framed two ways
+  fix: Accept No or Unknown
+defect: 'H19: Q2 framed two ways'
+fix: 'H19: Accept No or Unknown'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.

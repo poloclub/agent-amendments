@@ -1,0 +1,34 @@
+diff --git a/tasks/legal/agora_governance_classify_instance_1/scripts/score_outputs.py b/tasks/legal/agora_governance_classify_instance_1/scripts/score_outputs.py
+index 4bbaa30..efbaa4d 100644
+--- a/tasks/legal/agora_governance_classify_instance_1/scripts/score_outputs.py
++++ b/tasks/legal/agora_governance_classify_instance_1/scripts/score_outputs.py
+@@ -76,6 +76,29 @@ EVIDENCE_KEYWORDS = {
+ }
+ 
+ 
++# Example terms quoted in the public taxonomy (input/taxonomy_and_instructions.md)
++# that the keyword lists above did not already cover.
++TAXONOMY_EXAMPLE_KEYWORDS = {
++    "legislative_status:Soft Law": ["non-binding", "guidelines", "principles", "declarations"],
++    "legislative_status:Other": ["internal", "emerging", "public-private", "mixed enforcement", "time-limited"],
++    "technical_scope:frontier_ai": ["state-of-the-art", "cutting edge"],
++    "technical_scope:general_purpose_ai": ["gpai"],
++    "technical_scope:task_specific_ai": ["purpose-built"],
++    "technical_scope:foundation_models": ["llm"],
++    "technical_scope:generative_ai": ["genai", "deepfake", "image generation"],
++    "technical_scope:predictive_ai": ["predictive", "risk scoring", "classification", "recommendation", "decision support"],
++    "technical_scope:compute_threshold": ["floating point"],
++    "technical_scope:open_weight_open_source": ["open model", "publicly released", "downloadable"],
++    "lifecycle_stages:plan_and_design": ["procurement", "prototyping"],
++    "lifecycle_stages:build_and_use_model": ["fine-tuning", "algorithm", "development"],
++    "lifecycle_stages:verify_and_validate": ["red-teaming", "conformity", "benchmarks"],
++    "lifecycle_stages:deploy": ["launch", "on the market", "integration"],
++    "lifecycle_stages:operate_and_monitor": ["post-market", "post-deployment", "drift", "sunset", "retiring", "corrective", "surveillance"],
++}
++for _label, _terms in TAXONOMY_EXAMPLE_KEYWORDS.items():
++    EVIDENCE_KEYWORDS[_label] = EVIDENCE_KEYWORDS[_label] + _terms
++
++
+ def normalize_ws(text: str) -> str:
+     return re.sub(r"\s+", " ", text).strip()
+ 

@@ -1,0 +1,22 @@
+diff --git a/tasks/business_finance/bpmn_category_governance_restructuring_l3/scripts/evaluate_L3.py b/tasks/business_finance/bpmn_category_governance_restructuring_l3/scripts/evaluate_L3.py
+index 5c8f939..45a86bb 100644
+--- a/tasks/business_finance/bpmn_category_governance_restructuring_l3/scripts/evaluate_L3.py
++++ b/tasks/business_finance/bpmn_category_governance_restructuring_l3/scripts/evaluate_L3.py
+@@ -1148,6 +1148,8 @@ def check_structural(graph: BPMNGraph) -> Tuple[Dict, Dict]:
+         if graph.get_type(eid) != "userTask":
+             continue
+         name_blob = (graph.get_task_name(eid) + " " + eid).lower()
++        # Spaces, hyphens and underscores are equivalent separators (prompt, a50).
++        name_blob += " | " + re.sub(r"[\s-]+", "_", name_blob)
+         if "ab_test" in name_blob or "a_b_test" in name_blob or "ab test" in name_blob or "a/b" in name_blob:
+             ab_reachable = True
+         if "free_trial" in name_blob or "free trial" in name_blob:
+@@ -2417,6 +2419,8 @@ def check_anti_gaming(graph: BPMNGraph, discovered: Dict[str, Optional[str]]) ->
+         if graph.get_type(eid) != "userTask":
+             continue
+         name_blob = (graph.get_task_name(eid) + " " + eid + " " + graph.get_documentation(eid)).lower()
++        # Spaces, hyphens and underscores are equivalent separators (prompt, a50).
++        name_blob += " | " + re.sub(r"[\s-]+", "_", name_blob)
+         if "ab_test" in name_blob or "a/b" in name_blob:
+             has_ab = True
+             # Check guard conditions - is there any ${false} or hardcoded-off upstream?

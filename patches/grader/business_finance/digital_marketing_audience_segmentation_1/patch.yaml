@@ -1,0 +1,19 @@
+id: G.digital_marketing_audience_segmentation_1
+title: Grader fixes for digital_marketing_audience_segmentation_1
+family: grader
+category: business_finance
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- business_finance/digital_marketing_audience_segmentation_1
+diffs:
+  default: patch.diff
+fixes:
+- id: H18
+  verdict: confirmed
+  finding: Exact string tuples
+  fix: Normalize equivalent spellings; `> 2` vs `>= 3` still differs
+defect: 'H18: Exact string tuples'
+fix: 'H18: Normalize equivalent spellings; `> 2` vs `>= 3` still differs'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.
