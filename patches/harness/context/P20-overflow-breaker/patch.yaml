@@ -1,0 +1,19 @@
+id: P20
+title: Reactive compaction that converges under the real window
+family: harness
+category: context
+status: experimental
+introduced: '2026-11-07'
+flags:
+  ALE_P20: 1 = on
+diffs:
+  newarm: patch.diff
+depends_on: []
+conflicts_with: []
+defect: 'After an API length rejection, reactive compaction cannot get under the real 131,072-token window
+  and loops to the wall (up to 1,396 rejections): chars/4 undercounts numeric output, preserved turns
+  never shrink, and the compaction cap is effectively unbounded. Seen in unpatched runs too.'
+fix: 'Inactive until a rejection. Then: calibrate the window from the error, preserve one turn, halve
+  per further rejection, shorten the largest kept tool outputs (saving each original in the VM with exact
+  recovery commands), and stop after four rejections in a row.'
+evidence: 'Offline replay: all 8 looping runs fit at level 1.'

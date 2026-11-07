@@ -24,7 +24,7 @@ stacks:
   newarm:
     description: P+CL+B with P15, P19, P20 and CL7.
     extends: full
-    add: [P15, P19]
+    add: [P15, P19, P20]
   netoff:
     description: P+CL+B with task-declared network isolation.
     extends: full
