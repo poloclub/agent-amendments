@@ -32,6 +32,8 @@ stacks:
       - G.dit_pipeline_cfg_alignment_fid_256_001
       - G.ghidra_malware_config_extraction_01
       - G.newyear_keygen2
+      - G.yi_manuscript_translation_1
+      - G.chisel_verilog_alignment_seq_1
       - G.pcb_layout_kicad_1
       - G.ecg_rhythm_conduction_ptbxl
       - G.ecg_superclass_ptbxl

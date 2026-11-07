@@ -1,0 +1,40 @@
+diff --git a/tasks/engineering/chisel_verilog_alignment_seq_1/main.py b/tasks/engineering/chisel_verilog_alignment_seq_1/main.py
+index 3f9160c..dcbaf36 100644
+--- a/tasks/engineering/chisel_verilog_alignment_seq_1/main.py
++++ b/tasks/engineering/chisel_verilog_alignment_seq_1/main.py
+@@ -132,6 +132,13 @@ async def evaluate(task_cfg, session: cb.DesktopSession) -> list[float]:
+     output_file = meta["output_file"]
+     reference_file = meta["reference_file"]
+ 
++    # TASK.md asks for `output/answer.json` relative to its working directory;
++    # score that copy only when the prompt's path is absent.
++    workdir_output_file = f"{meta['workdir']}/output/answer.json"
++    if not await session.file_exists(output_file) and await session.file_exists(workdir_output_file):
++        logger.info("scoring TASK.md working-directory output: %s", workdir_output_file)
++        output_file = workdir_output_file
++
+     try:
+         agent_bytes = await session.read_bytes(output_file)
+     except Exception as exc:
+@@ -164,8 +171,10 @@ def _score(agent: dict, reference: dict) -> float:
+     if not isinstance(agent.get("chisel_sources"), list):
+         return 0.0
+     sources = agent["chisel_sources"]
+-    pattern = re.compile(r"^Fifo\.scala:\d+:\d+$")
+-    if not all(isinstance(s, str) and pattern.fullmatch(s) for s in sources):
++    # Also accept the src/main/scala/ path that firtool's @[...] annotations print.
++    pattern = re.compile(r"^(?:(?:\./)?src/main/scala/)?(Fifo\.scala:\d+:\d+)$")
++    matches = [pattern.fullmatch(s) if isinstance(s, str) else None for s in sources]
++    if not all(matches):
+         return 0.0
+ 
+     required_fields = {"target_signal", "target_location_in_optimized_sv", "chisel_sources"}
+@@ -177,7 +186,7 @@ def _score(agent: dict, reference: dict) -> float:
+     if agent.get("target_signal") == "stateReg == 2'h2":
+         score += 0.10
+ 
+-    agent_set = set(agent["chisel_sources"])
++    agent_set = {match.group(1) for match in matches}
+     ref_set = set(reference["chisel_sources"])
+     if agent_set == ref_set:
+         score += 0.80

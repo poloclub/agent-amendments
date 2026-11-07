@@ -1,0 +1,25 @@
+id: G.yi_manuscript_translation_1
+title: Grader fixes for yi_manuscript_translation_1
+family: grader
+category: education_info
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- education_info/yi_manuscript_translation_1
+diffs:
+  default: patch.diff
+fixes:
+- id: G08
+  verdict: confirmed
+  finding: '`## EXAMINATION`, `1. EXAMINATION`, `EXAMINATION` fail the section gate (confirmed)'
+  fix: Allow heading, numbering and emphasis decoration; decode `utf-8-sig`
+- id: H30
+  verdict: confirmed
+  finding: Fixed position phrasings
+  fix: Add a strict whole-number noun form
+defect: 'G08: `## EXAMINATION`, `1. EXAMINATION`, `EXAMINATION` fail the section gate (confirmed); H30:
+  Fixed position phrasings'
+fix: 'G08: Allow heading, numbering and emphasis decoration; decode `utf-8-sig`; H30: Add a strict whole-number
+  noun form'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.

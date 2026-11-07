@@ -1,0 +1,67 @@
+diff --git a/tasks/education_info/yi_manuscript_translation_1/scripts/score_outputs.py b/tasks/education_info/yi_manuscript_translation_1/scripts/score_outputs.py
+index 92c91ed..6613631 100644
+--- a/tasks/education_info/yi_manuscript_translation_1/scripts/score_outputs.py
++++ b/tasks/education_info/yi_manuscript_translation_1/scripts/score_outputs.py
+@@ -21,11 +21,26 @@ HEADER_PATTERN = (
+     r"EXAMINATION|SOURCE IMAGE|TECHNIQUE|IDENTIFICATION OF TARGET CHARACTER POSITION|"
+     r"REFERENCE MATERIALS CONSULTED|TRANSLATION|IMPRESSION|FINDINGS"
+ )
++# A header line may carry Markdown heading, list numbering and emphasis decoration
++# ("## EXAMINATION", "1. EXAMINATION", "**EXAMINATION:**").
++HEADER_PREFIX = r"[ \t]*(?:#{1,6}[ \t]*)?(?:\d{1,2}[.)][ \t]*)?[*_]{0,2}"
++HEADER_SUFFIX = r"[ \t]*:?[*_]{0,2}\s*:?\s*"
+ SECTION_RE = re.compile(
+-    rf"^(?P<header>{HEADER_PATTERN})\s*:?\s*(?P<body>.*?)(?=^(?:{HEADER_PATTERN})\s*:?\s*|\Z)",
++    rf"^{HEADER_PREFIX}(?P<header>{HEADER_PATTERN}){HEADER_SUFFIX}(?P<body>.*?)"
++    rf"(?=^{HEADER_PREFIX}(?:{HEADER_PATTERN}){HEADER_SUFFIX}|\Z)",
+     re.MULTILINE | re.DOTALL,
+ )
+ 
++# Numbered line/position phrasings ("line 1, character 3", "row 1, column 3",
++# "line one, glyph #3", "第1行第3个"); the number must follow its own noun.
++_NUMBER_PREFIX = r"\s*(?:#|no\.|number)?\s*"
++LINE_ONE_RE = re.compile(rf"\b(?:line|row){_NUMBER_PREFIX}(?:1|one)\b|第\s*1\s*行", re.IGNORECASE)
++POSITION_THREE_RE = re.compile(
++    rf"\b(?:position|character|char|glyph|sign|symbol|column){_NUMBER_PREFIX}(?:3|three)\b"
++    r"|第\s*3\s*(?:个|字|位)",
++    re.IGNORECASE,
++)
++
+ 
+ def _contains_any(text: str, needles: list[str]) -> bool:
+     lowered = text.lower()
+@@ -34,7 +49,7 @@ def _contains_any(text: str, needles: list[str]) -> bool:
+ 
+ def _parse_bbox(raw: bytes) -> tuple[dict[str, int] | None, str | None]:
+     try:
+-        payload = json.loads(raw.decode("utf-8"))
++        payload = json.loads(raw.decode("utf-8-sig"))
+     except Exception as exc:
+         return None, f"bbox json decode failed: {exc}"
+ 
+@@ -84,7 +99,7 @@ def evaluate_submission(
+     materials_snapshot = json.loads(reference_materials_snapshot_bytes.decode("utf-8"))
+ 
+     try:
+-        report_text = report_bytes.decode("utf-8")
++        report_text = report_bytes.decode("utf-8-sig")
+     except Exception as exc:
+         report_text = ""
+         report_error = f"report decode failed: {exc}"
+@@ -127,6 +142,16 @@ def evaluate_submission(
+         position_ok = (
+             _contains_any(position_text, ["first", "1st", "line 1", "upper line", "第一行", "上行"])
+             and _contains_any(position_text, ["third", "3rd", "position 3", "第三", "第三个"])
++        ) or (
++            # Numbered forms count only as whole numbers ("line 10" is not line 1).
++            (
++                LINE_ONE_RE.search(position_text) is not None
++                or _contains_any(position_text, ["first", "1st", "upper line", "第一行", "上行"])
++            )
++            and (
++                POSITION_THREE_RE.search(position_text) is not None
++                or _contains_any(position_text, ["third", "3rd", "第三"])
++            )
+         )
+         translation_ok = _contains_any(translation_text, accepted_translation_terms)
+         citation_ok = _contains_any(
