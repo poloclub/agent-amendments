@@ -1,0 +1,17 @@
+id: P15
+title: Freeze agent processes at the wall before gather/eval
+family: harness
+category: process
+status: experimental
+introduced: '2026-11-06'
+flags:
+  ALE_P15: 1 = on
+diffs:
+  newarm: patch.diff
+depends_on: []
+conflicts_with: []
+defect: Agent processes still running at the wall (an in-flight exec or a detached job) keep writing during
+  gather and evaluation, so a transient state gets graded.
+fix: Right after the agent stops, a privileged host-side exec stops every VM process not in the pre-agent
+  snapshot, except verified image services and the computer-server; writes a `p15.json` receipt.
+evidence: 20/20 live tests; smoke runs passed.

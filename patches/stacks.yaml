@@ -21,6 +21,10 @@ stacks:
     description: P + VM recovery + compaction summary guard, without the contract layer.
     extends: P
     add: [P13, P14]
+  newarm:
+    description: P+CL+B with P15, P19, P20 and CL7.
+    extends: full
+    add: [P15]
   graders:
     description: The full tree with every adopted grader fix (rescoring frozen outputs; no agent run).
     extends: full

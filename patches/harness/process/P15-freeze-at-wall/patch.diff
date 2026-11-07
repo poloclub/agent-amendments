@@ -1,0 +1,211 @@
+diff --git a/ale_run/orchestration/lifecycle.py b/ale_run/orchestration/lifecycle.py
+index 0581d13..f692d56 100644
+--- a/ale_run/orchestration/lifecycle.py
++++ b/ale_run/orchestration/lifecycle.py
+@@ -318,6 +318,11 @@ async def run_one_unit(
+             # Phase 2 — agent
+             # ============================================================
+             env.set_phase("agent_run")
++            # P15 (ALE_P15=1): pre-agent PID snapshot (P13's if present) for the wall freeze.
++            if os.environ.get("ALE_P15") == "1":
++                from .. import p15_freeze as _p15
++                env._p15_keep = getattr(env, "_p13_keep", None) or await _p15.snapshot(
++                    str(getattr(env.sandbox, "id", "")))
+             agent_name = getattr(config, "name", "agent")
+             host_artifacts_dir = writer.run_dir / "origin_log" / agent_name
+             host_artifacts_dir.mkdir(parents=True, exist_ok=True)
+@@ -413,6 +418,13 @@ async def run_one_unit(
+                     env.set_phase("agent_stop")
+                     await executor.stop_deployer()
+                     writer.emit_event("agent_stopped")
++                    # P15: stop agent-era VM processes at the wall, before any gather/eval.
++                    if os.environ.get("ALE_P15") == "1":
++                        from .. import p15_freeze as _p15
++                        _p15_rep = await _p15.freeze(str(getattr(env.sandbox, "id", "")),
++                                                     getattr(env, "_p15_keep", []))
++                        writer.emit_event("p15_freeze", **{k: v for k, v in _p15_rep.items() if k != "procs"})
++                        _p15.write_receipt(writer.run_dir, _p15_rep)
+                 except BaseException as stop_exc:
+                     writer.emit_event(
+                         "agent_stop_failed", error=str(stop_exc),
+diff --git a/ale_run/p15_freeze.py b/ale_run/p15_freeze.py
+new file mode 100644
+index 0000000..44fedc4
+--- /dev/null
++++ b/ale_run/p15_freeze.py
+@@ -0,0 +1,175 @@
++"""P15 v2 (ALE_P15=1): freeze the VM at the agent wall so grading sees the state the agent left.
++
++Defect (glm_lake_calibration, 2026-11-04): the agent's last `exec` (a parameter
++sweep started 17 s before the 7200 s wall) kept running inside the computer-server after the
++host-side agent loop was stopped. `stop_deployer` stops only the host solver; nothing stops
++VM processes. The sweep rewrote input/glm3.nml during pull + evaluate (09:42:02-09:42:12Z),
++so the grader re-ran GLM on a transient candidate.
++
++P15 acts once, right after `agent_stopped` and before any gather / stage / evaluate:
++  1. host-side `docker exec -u root` (does not depend on the server) lists every process that
++     did not exist in the pre-agent snapshot (P13's snapshot; P15 takes its own if P13 is off);
++  2. protects PID 1, the computer-server and its ancestors, the exec helper itself, and every
++     pre-agent PID (image services, X, cua daemons, task services);
++     v2: also keeps image desktop/session services that start AFTER the snapshot (smoke
++     false positive: gnome-keyring-daemon spawned on demand). A process is allowlisted only
++     if its resolved /proc/<pid>/exe (a) has an allowlisted basename, (b) lies under
++     /usr/bin, /usr/sbin, /usr/libexec or /usr/lib, and (c) has an inode ctime older than
++     the container's PID 1 start, so a binary copied/renamed by the agent (even with sudo)
++     is not kept. Kept processes and their groups are spared and listed in kept_by_allowlist;
++  3. SIGSTOPs all remaining (agent-era) processes in one pass, so no write can land between
++     kills, then SIGKILLs them (processes and their process groups, skipping protected groups);
++  4. re-lists to confirm none survive, and writes <run_dir>/p15.json.
++Children of the computer-server that the agent started (in-flight `exec` commands) ARE
++agent-era and are stopped. Commands the grader issues later are new and unaffected.
++It never helps the agent: nothing the agent wrote is changed, moved or restored, and no
++post-wall write can happen. Task, prompt and grader code are untouched.
++"""
++from __future__ import annotations
++
++import asyncio
++import json
++import logging
++import os
++import time
++from typing import Any
++
++logger = logging.getLogger(__name__)
++
++_SNAPSHOT_PY = "import os;print(','.join(d for d in os.listdir('/proc') if d.isdigit()))"
++
++_FREEZE_PY = r'''
++import os, signal, sys, json, time
++keep = set(int(x) for x in sys.argv[1].split(",") if x)
++me = os.getpid()
++def stat(p):
++    try:
++        s = open("/proc/%d/stat" % p).read(); r = s.rsplit(")", 1)[1].split()
++        return int(r[1]), int(r[2])          # ppid, pgid
++    except Exception:
++        return 0, 0
++def cmd(p):
++    try:
++        return open("/proc/%d/cmdline" % p, "rb").read().replace(b"\0", b" ").decode(errors="replace").strip()
++    except Exception:
++        return ""
++def pids(): return [int(d) for d in os.listdir("/proc") if d.isdigit()]
++protect = {1, me}
++q = me
++while q > 1:
++    q = stat(q)[0]; protect.add(q)
++servers = [p for p in pids() if "computer_server" in cmd(p)]
++for p in servers:
++    q = p
++    while q > 1:
++        protect.add(q); q = stat(q)[0]
++import fnmatch
++ALLOW = ("gnome-keyring-daemon", "dbus-daemon", "dbus-launch", "at-spi-bus-launcher",
++         "at-spi2-registryd", "xdg-*-portal*", "xdg-document-portal", "gvfs*",
++         "pulseaudio", "pipewire*")
++DIRS = ("/usr/bin/", "/usr/sbin/", "/usr/libexec/", "/usr/lib/")
++def t_pid1():
++    try:
++        btime = int([l for l in open("/proc/stat") if l.startswith("btime")][0].split()[1])
++        st = int(open("/proc/1/stat").read().rsplit(")", 1)[1].split()[19])
++        return btime + st / os.sysconf("SC_CLK_TCK")
++    except Exception:
++        return 0.0
++T1 = t_pid1()
++def allowed(p):
++    try:
++        exe = os.readlink("/proc/%d/exe" % p)
++    except Exception:
++        return None
++    if exe.endswith(" (deleted)"):
++        return None
++    real = os.path.realpath(exe)
++    if not real.startswith(DIRS) or not any(fnmatch.fnmatchcase(os.path.basename(real), g) for g in ALLOW):
++        return None
++    try:
++        if not (T1 and os.stat(real).st_ctime < T1):
++            return None
++    except Exception:
++        return None
++    return real
++safe = protect | keep
++allow = {}
++for p in pids():
++    if p not in safe:
++        r = allowed(p)
++        if r: allow[p] = r
++safe |= set(allow)
++victims = [p for p in pids() if p not in safe]
++info = [(p, stat(p)[1], cmd(p)[:120]) for p in victims]
++for p in victims:                                  # 1. freeze everything first
++    try: os.kill(p, signal.SIGSTOP)
++    except Exception: pass
++safe_groups = {stat(p)[1] for p in safe}
++groups = {g for _, g, _ in info if g and g not in safe_groups}
++for g in groups:                                    # 2. kill agent-era process groups
++    try: os.killpg(g, signal.SIGKILL)
++    except Exception: pass
++for p in victims:                                   # 3. and any stragglers individually
++    try: os.kill(p, signal.SIGKILL)
++    except Exception: pass
++time.sleep(0.5)
++alive = [p for p in victims if p in set(pids()) and not open("/proc/%d/stat" % p).read().rsplit(")", 1)[1].split()[0] == "Z"]
++print(json.dumps({"stopped": len(victims), "groups": sorted(groups), "servers": servers,
++                  "kept_by_allowlist": [{"pid": p, "exe": e} for p, e in sorted(allow.items())],
++                  "alive_after": alive, "procs": [{"pid": p, "pgid": g, "cmd": c} for p, g, c in info[:40]]}))
++'''
++
++
++def enabled() -> bool:
++    return os.environ.get("ALE_P15") == "1"
++
++
++async def _docker(*args: str, timeout: float = 120) -> tuple[int, str, str]:
++    proc = await asyncio.create_subprocess_exec(
++        "docker", *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
++    try:
++        out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
++    except asyncio.TimeoutError:
++        proc.kill()
++        return -1, "", "docker command timed out"
++    return proc.returncode, out.decode(errors="replace"), err.decode(errors="replace")
++
++
++async def snapshot(cid: str) -> list[int]:
++    rc, out, err = await _docker("exec", "-u", "root", cid, "python3", "-c", _SNAPSHOT_PY, timeout=60)
++    if rc != 0:
++        logger.warning("P15 snapshot failed rc=%s: %s", rc, err.strip()[:200])
++        return []
++    return sorted(int(x) for x in out.strip().split(",") if x)
++
++
++async def freeze(cid: str, keep: list[int]) -> dict[str, Any]:
++    t0 = time.time()
++    if not keep:
++        # Without a pre-agent snapshot we cannot tell agent processes from task services: do nothing.
++        return {"fired": False, "reason": "no pre-agent snapshot", "elapsed_s": 0.0}
++    # v2: --privileged applies to this one helper process only (not the container); it is needed
++    # to read /proc/<pid>/exe of non-dumpable processes (gnome-keyring-daemon has file caps and
++    # container root lacks CAP_SYS_PTRACE). Unreadable exe => not allowlisted (stopped).
++    rc, out, err = await _docker("exec", "--privileged", "-u", "root", cid, "python3", "-c", _FREEZE_PY,
++                                 ",".join(str(p) for p in keep), timeout=120)
++    try:
++        info = json.loads(out.strip().splitlines()[-1]) if rc == 0 and out.strip() else {}
++    except (ValueError, IndexError):
++        info = {}
++    rep = {"fired": True, "wall_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t0)),
++           "stopped": info.get("stopped", 0), "groups": info.get("groups", []),
++           "alive_after": info.get("alive_after"), "server_pids": info.get("servers", []),
++           "kept_pre_agent_pids": len(keep), "kept_by_allowlist": info.get("kept_by_allowlist", []),
++           "procs": info.get("procs", []),
++           "rc": rc, "err": err.strip()[:300], "elapsed_s": round(time.time() - t0, 2)}
++    logger.warning("P15 freeze at wall: stopped=%s alive_after=%s", rep["stopped"], rep["alive_after"])
++    return rep
++
++
++def write_receipt(run_dir: Any, rep: dict) -> None:
++    try:
++        with open(os.path.join(str(run_dir), "p15.json"), "w") as f:
++            json.dump(rep, f, indent=1)
++    except OSError as e:
++        logger.warning("P15 receipt write failed: %s", e)
