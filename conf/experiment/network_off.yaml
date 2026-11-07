@@ -1,0 +1,11 @@
+# @package _global_
+# The scope tasks whose cards declare vm.network.mode "off" (#56, #108, #122), with isolation
+# enforced (P17/P17b). #108 additionally needs P17b-extra (ALE_P17_EXTRA) for its openslide binding.
+study: network_off
+task: computing_math/go_game_reconstruction_1,health_medicine/wsi_tumor_localization_1,life_sciences/tms_marrow_cell_type_annotation_instance_1
+hydra:
+  mode: MULTIRUN
+  sweeper:
+    params:
+      arm: full,netoff
+      seed: 1,2,3

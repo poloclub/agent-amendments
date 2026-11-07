@@ -1,0 +1,13 @@
+# P+CL+B with task-declared network isolation enforced (P17) and the runtime
+# pre-synced from the task's own uv.lock before the cut (P17b). Used for the four
+# tasks whose cards declare vm.network.mode "off"; P17-force extends it to listed tasks.
+defaults:
+  - full
+  - _self_
+name: netoff
+label: P+CL+B, network off
+stack: netoff
+description: P+CL+B with P17/P17b network isolation.
+env:
+  ALE_P17: "1"
+  ALE_P17_PRESYNC: "1"
