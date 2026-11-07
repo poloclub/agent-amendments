@@ -1,0 +1,106 @@
+diff --git a/ale_run/base_interface/sandbox.py b/ale_run/base_interface/sandbox.py
+index ed87299..c49b47e 100644
+--- a/ale_run/base_interface/sandbox.py
++++ b/ale_run/base_interface/sandbox.py
+@@ -72,6 +72,8 @@ class SandboxSpec:
+     task_id: str = ""
+     harness: str = ""
+     model_tag: str = ""
++    network_mode: str | None = None
++    """P17: task-card ``vm.network.mode`` (e.g. "off"). None → not declared."""
+ 
+ 
+ # ============================================================================
+diff --git a/ale_run/environments/providers/docker.py b/ale_run/environments/providers/docker.py
+index 7e1dbb6..4294f50 100644
+--- a/ale_run/environments/providers/docker.py
++++ b/ale_run/environments/providers/docker.py
+@@ -36,6 +36,11 @@ _CUA_READY_POLL_INTERVAL = 3
+ 
+ _DEFAULT_CONTAINER_REF = "agentslastexam/ale-kasm:latest"  # fallback if an Image has no docker_image
+ _CONTAINER_PREFIX = "ale"                                  # container name prefix (not configurable)
++_P17_NETWORK = "ale-p17-netoff"                            # P17: bridge without NAT or inter-container traffic
++_P17_OPTS = {
++    "com.docker.network.bridge.enable_ip_masquerade": "false",
++    "com.docker.network.bridge.enable_icc": "false",
++}
+ 
+ 
+ _GCS_KEY_CONTAINER_PATH = "/etc/agenthle/gcs-reader.json"
+@@ -155,6 +160,24 @@ async def _run_docker(*args: str) -> tuple[int, str, str]:
+     )
+ 
+ 
++async def _p17_ensure_network() -> None:
++    """P17: create the shared no-NAT bridge once; refuse one with other options."""
++    fmt = "{{json .Options}}"
++    rc, out, _ = await _run_docker("network", "inspect", "-f", fmt, _P17_NETWORK)
++    if rc != 0:
++        opts = [a for k, v in _P17_OPTS.items() for a in ("-o", f"{k}={v}")]
++        rc, _, err = await _run_docker("network", "create", "--driver", "bridge", *opts, _P17_NETWORK)
++        if rc != 0 and "already exists" not in err:
++            raise RuntimeError(f"P17: docker network create {_P17_NETWORK} failed: {err}")
++        rc, out, err = await _run_docker("network", "inspect", "-f", fmt, _P17_NETWORK)
++    opts = json.loads(out) if rc == 0 else {}
++    if any((opts or {}).get(k) != v for k, v in _P17_OPTS.items()):
++        raise RuntimeError(
++            f"P17: network {_P17_NETWORK} lacks {_P17_OPTS} (has {opts!r}); "
++            "refusing to start a network-off task with egress"
++        )
++
++
+ async def _get_host_port(container_name: str, internal_port: int) -> int:
+     """Inspect the container to find the host port mapped to internal_port."""
+     rc, stdout, stderr = await _run_docker(
+@@ -334,6 +357,16 @@ class DockerProvider(Provider):
+             name, spec.machine_type or f"{_DEFAULT_CPU_MACHINE}(default)",
+             cpus or "unset", memory or "unset", res[0], res[1],
+         )
++        # P17 (ALE_P17=1): honour task-card vm.network.mode "off" with a
++        # no-NAT bridge. Published ports still reach 127.0.0.1.
++        p17_off = os.environ.get("ALE_P17") == "1" and spec.network_mode == "off"
++        if p17_off:
++            await _p17_ensure_network()
++            run_args.extend(["--network", _P17_NETWORK])
++        logger.info(
++            "Container %s P17 network: declared=%s enforced=%s",
++            name, spec.network_mode, _P17_NETWORK if p17_off else "default",
++        )
+         run_args.append(container_ref)
+         run_args.append("--wait")
+ 
+@@ -384,6 +417,7 @@ class DockerProvider(Provider):
+                     "snapshot": spec.snapshot,
+                     "gcs_user_project": gcs_user_project,
+                     "resource_limits": resource_limits,
++                    "p17_network": _P17_NETWORK if p17_off else "default",
+                 },
+             )
+         except BaseException:
+diff --git a/ale_run/orchestration/lifecycle.py b/ale_run/orchestration/lifecycle.py
+index 0581d13..fa5f9cc 100644
+--- a/ale_run/orchestration/lifecycle.py
++++ b/ale_run/orchestration/lifecycle.py
+@@ -835,6 +835,7 @@ def _build_env_spec(task_meta: dict[str, Any], *, unit: RunUnit | None = None) -
+         task_id=task_id,
+         harness=harness,
+         model_tag=model_tag,
++        network_mode=task_meta.get("network_mode"),
+     )
+ 
+ 
+diff --git a/ale_run/tasks/loader.py b/ale_run/tasks/loader.py
+index 07b0e9c..54008d3 100644
+--- a/ale_run/tasks/loader.py
++++ b/ale_run/tasks/loader.py
+@@ -236,6 +236,10 @@ class TaskLoader:
+             # — TaskLoader doesn't know which provider will be used.
+             task_info["image_category"] = vm_cfg.get("snapshot")
+             task_info["snapshot_name"] = vm_cfg.get("snapshot")
++            # P17: carry the declared network mode (enforced only with ALE_P17=1).
++            net_cfg = vm_cfg.get("network")
++            if isinstance(net_cfg, dict) and net_cfg.get("mode") is not None:
++                task_info["network_mode"] = str(net_cfg["mode"])
+             raw_timeout = vm_cfg.get("timeout_s", vm_cfg.get("timeout"))
+             if raw_timeout is not None:
+                 task_info["timeout_s"] = self._parse_task_timeout(raw_timeout)
