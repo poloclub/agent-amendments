@@ -27,6 +27,7 @@ stacks:
     add:
       - G.american_option_pricing_ls
       - G.bpmn_supply_disruption_l3
+      - G.legal_ma_consistency_audit_01
       - G.metabase_bi_dashboard_01
       - G.cost_optimization_1
       - G.dit_pipeline_cfg_alignment_fid_256_001

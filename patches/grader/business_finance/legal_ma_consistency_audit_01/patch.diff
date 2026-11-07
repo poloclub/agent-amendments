@@ -1,0 +1,144 @@
+diff --git a/tasks/business_finance/legal_ma_consistency_audit_01/scripts/score_audit_report.py b/tasks/business_finance/legal_ma_consistency_audit_01/scripts/score_audit_report.py
+index 73f5a21..7687913 100644
+--- a/tasks/business_finance/legal_ma_consistency_audit_01/scripts/score_audit_report.py
++++ b/tasks/business_finance/legal_ma_consistency_audit_01/scripts/score_audit_report.py
+@@ -71,6 +71,22 @@ CLAIM_TITLE_HINTS = (
+     "logical",
+ )
+ 
++# Report-structure headings/lines (summary, scope, method) are not issue claims.
++REPORT_META_PREFIXES = (
++    "summary",
++    "executive summary",
++    "overview",
++    "introduction",
++    "background",
++    "scope",
++    "method",
++    "conclusion",
++    "this review",
++    "this report",
++    "this audit",
++)
++CJK_RE = re.compile(r"[\u4e00-\u9fff]")
++
+ NUM_146660323_RE = re.compile(r"146\s*,?\s*660\s*,?\s*323(?:\.0+)?")
+ NUM_146660332_RE = re.compile(r"146\s*,?\s*660\s*,?\s*332(?:\.0+)?")
+ PERCENT_45_RE = re.compile(r"45\s*%")
+@@ -214,7 +230,15 @@ def _is_negative_assurance(normalized: str) -> bool:
+         normalized.startswith(("no ", "without "))
+         or any(
+             phrase in normalized
+-            for phrase in ("not found", "none found", "not present", "no evidence of")
++            for phrase in (
++                "not found",
++                "none found",
++                "not present",
++                "no evidence of",
++                "no further",
++                "no other",
++                "no additional",
++            )
+         )
+     ):
+         return True
+@@ -263,14 +287,16 @@ def _claim_start_content(line: str) -> str | None:
+     return stripped if _looks_like_claim_title(stripped) else None
+ 
+ 
+-def _split_claim_units(text: str) -> list[Section]:
++def _split_claim_units(text: str, starts: list[int] | None = None) -> list[Section]:
+     units: list[Section] = []
+     current_title: str | None = None
+     current_lines: list[str] = []
+ 
+-    for raw_line in text.splitlines():
++    for line_index, raw_line in enumerate(text.splitlines()):
+         title = _claim_start_content(raw_line)
+         if title is not None:
++            if starts is not None:
++                starts.append(line_index)
+             if current_title is not None:
+                 units.append(
+                     Section(
+@@ -298,6 +324,50 @@ def _split_claim_units(text: str) -> list[Section]:
+     return units
+ 
+ 
++def _heading_blocks_by_line(text: str) -> list[Section | None]:
++    """Heading-delimited block containing each line (level 0 = report preamble)."""
++    lines = text.splitlines()
++    heading_rows = [index for index, line in enumerate(lines) if SECTION_HEADING_RE.match(line)]
++    if not heading_rows:
++        return [None] * len(lines)
++    blocks: list[Section | None] = [Section(level=0, title="", body="")] * heading_rows[0]
++    for position, start in enumerate(heading_rows):
++        end = heading_rows[position + 1] if position + 1 < len(heading_rows) else len(lines)
++        match = SECTION_HEADING_RE.match(lines[start])
++        title = match.group("title").strip()
++        level = len(match.group("hashes"))
++        if position == 0 and level == 1 and not _looks_like_claim_title(title):
++            level = 0  # report title: its body is the preamble
++        block = Section(level=level, title=title, body="\n".join(lines[start + 1 : end]).strip())
++        blocks.extend([block] * (end - start))
++    return blocks
++
++
++def _is_meta_title(title: str) -> bool:
++    return _normalize_text(title).lstrip("#*_ ").startswith(REPORT_META_PREFIXES)
++
++
++def _is_non_claim_unit(unit: Section, normalized_unit: str, block: Section | None) -> bool:
++    """Lines that belong to a matched finding, or summary/scope prose without evidence."""
++    has_page = bool(_pages_present(normalized_unit))
++    if block is not None and not has_page:
++        block_text = block.text
++        block_norm = _normalize_text(block_text)
++        # Only a block holding a single matched finding is that finding's own
++        # block; a container heading over several findings excuses nothing.
++        if sum(1 for rule in TARGET_RULES.values() if rule["match"](block_text, block_norm)) == 1:
++            return True
++    if (
++        has_page
++        or CJK_RE.search(unit.text)
++        or any(_doc_mentioned(normalized_unit, doc_key) for doc_key in DOC_ALIASES)
++    ):
++        return False
++    if _is_meta_title(unit.title):
++        return True
++    return block is not None and (block.level == 0 or _is_meta_title(block.title))
++
++
+ def _is_claim_section(section: Section, normalized_text: str) -> bool:
+     if _looks_like_claim_title(section.title):
+         return True
+@@ -521,7 +591,9 @@ def score_report_text(*, report_text: str, reference_payload: dict[str, Any]) ->
+         }
+ 
+     false_positive_sections: list[dict[str, Any]] = []
+-    claim_units = _split_claim_units(report_text)
++    claim_starts: list[int] = []
++    claim_units = _split_claim_units(report_text, claim_starts)
++    heading_blocks = _heading_blocks_by_line(report_text)
+     if not claim_units:
+         claim_units = [
+             section
+@@ -529,7 +601,7 @@ def score_report_text(*, report_text: str, reference_payload: dict[str, Any]) ->
+             if _is_claim_section(section, _normalize_text(section.text))
+         ]
+ 
+-    for section in claim_units:
++    for unit_index, section in enumerate(claim_units):
+         section_text = section.text
+         normalized_section = _normalize_text(section_text)
+         if not _is_claim_section(section, normalized_section):
+@@ -541,6 +613,9 @@ def score_report_text(*, report_text: str, reference_payload: dict[str, Any]) ->
+         ]
+         if matched_in_section:
+             continue
++        block = heading_blocks[claim_starts[unit_index]] if unit_index < len(claim_starts) else None
++        if _is_non_claim_unit(section, normalized_section, block):
++            continue
+         false_positive_sections.append(
+             {
+                 "title": section.title,
