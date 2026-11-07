@@ -1,0 +1,64 @@
+diff --git a/ale_run/orchestration/lifecycle.py b/ale_run/orchestration/lifecycle.py
+index f692d56..b5a357a 100644
+--- a/ale_run/orchestration/lifecycle.py
++++ b/ale_run/orchestration/lifecycle.py
+@@ -317,6 +317,11 @@ async def run_one_unit(
+             # ============================================================
+             # Phase 2 — agent
+             # ============================================================
++            # P19 (ALE_P19=1): Octave's Qt dialogs render offscreen in envs that ship Octave.
++            if os.environ.get("ALE_P19") == "1":
++                from .p19_octave_qt import p19_octave_qt
++                env.set_phase("p19_octave_qt")
++                await p19_octave_qt(env.sandbox, writer.emit_event)
+             env.set_phase("agent_run")
+             # P15 (ALE_P15=1): pre-agent PID snapshot (P13's if present) for the wall freeze.
+             if os.environ.get("ALE_P15") == "1":
+diff --git a/ale_run/orchestration/p19_octave_qt.py b/ale_run/orchestration/p19_octave_qt.py
+new file mode 100644
+index 0000000..dbebbb8
+--- /dev/null
++++ b/ale_run/orchestration/p19_octave_qt.py
+@@ -0,0 +1,42 @@
++"""P19 (ALE_P19=1): Octave's Qt dialogs render offscreen inside envs that ship Octave."""
++from __future__ import annotations
++
++import shlex
++from typing import Any
++
++P19_FILE = "zz-ale-p19-qt-offscreen.sh"
++P19_ACTIVATE = (
++    "# ALE P19: Octave 6.4 Qt dialogs abort under the Xvfb DISPLAY; Qt renders offscreen in this env.\n"
++    'if [ -n "${QT_QPA_PLATFORM+x}" ]; then export _ALE_P19_PREV_QT_QPA_PLATFORM="$QT_QPA_PLATFORM"; fi\n'
++    "export QT_QPA_PLATFORM=offscreen\n"
++)
++P19_DEACTIVATE = (
++    'if [ -n "${_ALE_P19_PREV_QT_QPA_PLATFORM+x}" ]; then\n'
++    '  export QT_QPA_PLATFORM="$_ALE_P19_PREV_QT_QPA_PLATFORM"; unset _ALE_P19_PREV_QT_QPA_PLATFORM\n'
++    "else\n"
++    "  unset QT_QPA_PLATFORM\n"
++    "fi\n"
++)
++# POSIX sh only: the cua-server exec shell is /bin/sh.
++P19_COMMAND = (
++    'for env in "$HOME"/.local/share/micromamba/envs/* "$HOME"/micromamba/envs/* '
++    '"$HOME"/miniconda3/envs/* /opt/conda/envs/* /opt/micromamba/envs/*; do '
++    '[ -x "$env/bin/octave" ] || continue; '
++    'mkdir -p "$env/etc/conda/activate.d" "$env/etc/conda/deactivate.d" || exit 1; '
++    f'printf %s {shlex.quote(P19_ACTIVATE)} > "$env/etc/conda/activate.d/{P19_FILE}" || exit 1; '
++    f'printf %s {shlex.quote(P19_DEACTIVATE)} > "$env/etc/conda/deactivate.d/{P19_FILE}" || exit 1; '
++    'echo "P19_ENV $env"; '
++    "done"
++)
++
++
++async def p19_octave_qt(sandbox: Any, emit: Any) -> None:
++    res = await sandbox.run_command(P19_COMMAND, timeout=120)
++    envs = [ln.split(" ", 1)[1] for ln in res.stdout.splitlines() if ln.startswith("P19_ENV ")]
++    emit("p19_octave_qt", envs=envs, rc=res.returncode)
++    if res.returncode != 0:
++        raise RuntimeError(f"P19: writing the Octave env activation failed: {res.stderr[-500:]}")
++
++
++if __name__ == "__main__":  # print the exact command, for offline validation
++    print(P19_COMMAND)
