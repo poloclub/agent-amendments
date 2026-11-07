@@ -1,0 +1,15 @@
+diff --git a/tasks/physical_sciences/gillespie_gene_regulatory_network/scripts/score_outputs.py b/tasks/physical_sciences/gillespie_gene_regulatory_network/scripts/score_outputs.py
+index 92653a3..d37f44f 100755
+--- a/tasks/physical_sciences/gillespie_gene_regulatory_network/scripts/score_outputs.py
++++ b/tasks/physical_sciences/gillespie_gene_regulatory_network/scripts/score_outputs.py
+@@ -266,7 +266,9 @@ def _score_tier3(output: Dict[str, Any]) -> Tuple[float, List[str], bool]:
+             exact = row.get(f"exact_mean_{species}")
+             tau = row.get(f"tauleap_mean_{species}")
+             rel = row.get(f"relative_error_mean_{species}")
+-            if not _is_number(exact) or float(exact) < 0.0:
++            # The published row schema lists only species A; B/C fields are
++            # optional like their tau-leap counterparts, but checked if present.
++            if (species == "A" or exact is not None) and (not _is_number(exact) or float(exact) < 0.0):
+                 comp_ok = False
+             if tau is not None and (not _is_number(tau) or float(tau) < 0.0):
+                 comp_ok = False

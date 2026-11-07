@@ -1,0 +1,40 @@
+diff --git a/tasks/transport_safety/fds_single_compartment_detector_reconstruction/scripts/evaluate_submission_safe.py b/tasks/transport_safety/fds_single_compartment_detector_reconstruction/scripts/evaluate_submission_safe.py
+index 193723e..78f22b5 100644
+--- a/tasks/transport_safety/fds_single_compartment_detector_reconstruction/scripts/evaluate_submission_safe.py
++++ b/tasks/transport_safety/fds_single_compartment_detector_reconstruction/scripts/evaluate_submission_safe.py
+@@ -6,6 +6,7 @@ from __future__ import annotations
+ import argparse
+ import importlib.util
+ import json
++import math
+ import shutil
+ import tempfile
+ from pathlib import Path
+@@ -18,9 +19,27 @@ def load_raw_evaluator(reference_dir: Path):
+         raise RuntimeError(f"could not load evaluator from {evaluator_path}")
+     module = importlib.util.module_from_spec(spec)
+     spec.loader.exec_module(module)
++    raw_row_key = module.row_key
++
++    def row_key(row: dict[str, str], keys: tuple[str, ...]) -> tuple[str, ...]:
++        # Match HRR rows on the numeric time, so "18.0" and "18.00" are one row.
++        return tuple(
++            _numeric_key(value) if key == "time_s" else value
++            for key, value in zip(keys, raw_row_key(row, keys))
++        )
++
++    module.row_key = row_key
+     return module
+ 
+ 
++def _numeric_key(value: str) -> str:
++    try:
++        number = float(value)
++    except (TypeError, ValueError):
++        return value
++    return repr(number) if math.isfinite(number) else value
++
++
+ def copy_scenario_to_scratch(source: Path, scratch_root: Path) -> Path:
+     destination = scratch_root / "scenario_inputs" / source.name
+     if destination.exists():
