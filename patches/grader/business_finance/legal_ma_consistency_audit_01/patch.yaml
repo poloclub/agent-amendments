@@ -1,0 +1,19 @@
+id: G.legal_ma_consistency_audit_01
+title: Grader fixes for legal_ma_consistency_audit_01
+family: grader
+category: business_finance
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- business_finance/legal_ma_consistency_audit_01
+diffs:
+  default: patch.diff
+fixes:
+- id: H15
+  verdict: confirmed
+  finding: Summary, scope and detail lines charged as false findings
+  fix: Exempt them; narrowed in review (below)
+defect: 'H15: Summary, scope and detail lines charged as false findings'
+fix: 'H15: Exempt them; narrowed in review (below)'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.

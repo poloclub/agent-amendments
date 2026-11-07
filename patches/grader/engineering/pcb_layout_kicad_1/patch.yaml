@@ -1,0 +1,24 @@
+id: G.pcb_layout_kicad_1
+title: Grader fixes for pcb_layout_kicad_1
+family: grader
+category: engineering
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- engineering/pcb_layout_kicad_1
+diffs:
+  default: patch.diff
+fixes:
+- id: G03
+  verdict: confirmed
+  finding: A DRC warning or exclusion scores 0 (confirmed)
+  fix: Count only unexcluded `severity == error` violations, plus unconnected items
+- id: H29
+  verdict: plausible
+  finding: Hole spans fixed to axes
+  fix: Accept either axis assignment
+defect: 'G03: A DRC warning or exclusion scores 0 (confirmed); H29: Hole spans fixed to axes'
+fix: 'G03: Count only unexcluded `severity == error` violations, plus unconnected items; H29: Accept either
+  axis assignment'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.

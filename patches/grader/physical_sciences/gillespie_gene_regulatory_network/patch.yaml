@@ -1,0 +1,19 @@
+id: G.gillespie_gene_regulatory_network
+title: Grader fixes for gillespie_gene_regulatory_network
+family: grader
+category: physical_sciences
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- physical_sciences/gillespie_gene_regulatory_network
+diffs:
+  default: patch.diff
+fixes:
+- id: H39a
+  verdict: confirmed
+  finding: '`exact_mean_B/C` required but not in the schema'
+  fix: Check only when present
+defect: 'H39a: `exact_mean_B/C` required but not in the schema'
+fix: 'H39a: Check only when present'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.

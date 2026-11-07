@@ -1,0 +1,62 @@
+diff --git a/tasks/social_sciences/atwood_2022_measles_vaccine_reproduction/scripts/score_outputs.py b/tasks/social_sciences/atwood_2022_measles_vaccine_reproduction/scripts/score_outputs.py
+index 3058ba3..e3ee97e 100644
+--- a/tasks/social_sciences/atwood_2022_measles_vaccine_reproduction/scripts/score_outputs.py
++++ b/tasks/social_sciences/atwood_2022_measles_vaccine_reproduction/scripts/score_outputs.py
+@@ -76,6 +76,11 @@ def verdict_from_rate(rate: float) -> str:
+     return "not_reproducible"
+ 
+ 
++def outcome_key(label: str) -> str:
++    """Match outcome labels ignoring case and whitespace ("Hours Worked", "Income if > 0")."""
++    return "".join(label.split()).casefold()
++
++
+ def coefficient_map(payload: Any, name: str, errors: list[str]) -> dict[str, dict[str, Any]]:
+     if not isinstance(payload, dict):
+         errors.append(f"{name} must be a JSON object")
+@@ -95,9 +100,9 @@ def coefficient_map(payload: Any, name: str, errors: list[str]) -> dict[str, dic
+         if not isinstance(outcome, str) or not outcome:
+             errors.append(f"{name} coefficient {idx} missing outcome")
+             continue
+-        if outcome in mapped:
++        if outcome_key(outcome) in mapped:
+             errors.append(f"{name} has duplicate outcome {outcome!r}")
+-        mapped[outcome] = item
++        mapped[outcome_key(outcome)] = item
+     return mapped
+ 
+ 
+@@ -127,7 +132,7 @@ def validate_support_files(output_dir: Path, expected_outcomes: list[str], error
+ 
+     if len(rows) != len(expected_outcomes):
+         errors.append("coefficient_matches.csv must contain one row per scored outcome")
+-    row_outcomes = [row.get("outcome", "") for row in rows]
++    row_outcomes = [outcome_key(row.get("outcome") or "") for row in rows]
+     if set(row_outcomes) != set(expected_outcomes):
+         errors.append("coefficient_matches.csv outcome set does not match scored outcomes")
+     for row in rows:
+@@ -166,12 +171,13 @@ def score(output_dir: Path, reference_dir: Path) -> dict[str, Any]:
+     paper_correct = 0
+     code_matches = 0
+ 
+-    for outcome, gold_item in gold_coeffs.items():
++    for key, gold_item in gold_coeffs.items():
++        outcome = gold_item["outcome"]
+         paper_ok = False
+         code_ok = False
+         rounded_code: float | None = None
+ 
+-        paper_item = paper_coeffs.get(outcome)
++        paper_item = paper_coeffs.get(key)
+         if paper_item is None:
+             errors.append(f"paper_coefficients.json missing outcome {outcome!r}")
+         else:
+@@ -182,7 +188,7 @@ def score(output_dir: Path, reference_dir: Path) -> dict[str, Any]:
+             except (KeyError, InvalidOperation):
+                 errors.append(f"paper_coefficients.json invalid estimate for {outcome!r}")
+ 
+-        code_item = code_coeffs.get(outcome)
++        code_item = code_coeffs.get(key)
+         if code_item is None:
+             errors.append(f"code_coefficients.json missing outcome {outcome!r}")
+         else:

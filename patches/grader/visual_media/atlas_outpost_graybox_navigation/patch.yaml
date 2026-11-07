@@ -1,0 +1,19 @@
+id: G.atlas_outpost_graybox_navigation
+title: Grader fixes for atlas_outpost_graybox_navigation
+family: grader
+category: visual_media
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- visual_media/atlas_outpost_graybox_navigation
+diffs:
+  default: patch.diff
+fixes:
+- id: H35
+  verdict: confirmed
+  finding: Unlisted anchor pair crashes the scorer
+  fix: Count for routes, no zone budget
+defect: 'H35: Unlisted anchor pair crashes the scorer'
+fix: 'H35: Count for routes, no zone budget'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.

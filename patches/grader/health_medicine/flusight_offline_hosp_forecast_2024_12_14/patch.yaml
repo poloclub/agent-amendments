@@ -1,0 +1,19 @@
+id: G.flusight_offline_hosp_forecast_2024_12_14
+title: Grader fixes for flusight_offline_hosp_forecast_2024_12_14
+family: grader
+category: health_medicine
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- health_medicine/flusight_offline_hosp_forecast_2024_12_14
+diffs:
+  default: patch.diff
+fixes:
+- id: H08
+  verdict: confirmed
+  finding: '`int(''123.0'')`'
+  fix: Rewrite integral floats in three integer columns before the staged evaluator
+defect: 'H08: `int(''123.0'')`'
+fix: 'H08: Rewrite integral floats in three integer columns before the staged evaluator'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.

@@ -1,0 +1,19 @@
+id: G.celegans_neuron_tracking
+title: Grader fixes for celegans_neuron_tracking
+family: grader
+category: psychology_neuro
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- psychology_neuro/celegans_neuron_tracking
+diffs:
+  default: patch.diff
+fixes:
+- id: H33
+  verdict: confirmed
+  finding: Failed `uv` build scores a silent 0
+  fix: Build first; a failure is an evaluation error
+defect: 'H33: Failed `uv` build scores a silent 0'
+fix: 'H33: Build first; a failure is an evaluation error'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.

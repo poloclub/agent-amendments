@@ -1,0 +1,57 @@
+diff --git a/tasks/engineering/pcb_layout_kicad_1/scripts/score_outputs.py b/tasks/engineering/pcb_layout_kicad_1/scripts/score_outputs.py
+index a1c02ba..4a594e0 100644
+--- a/tasks/engineering/pcb_layout_kicad_1/scripts/score_outputs.py
++++ b/tasks/engineering/pcb_layout_kicad_1/scripts/score_outputs.py
+@@ -58,9 +58,12 @@ def _span_ok(positions: list[tuple[float, float]]) -> bool:
+     ys = [pos[1] for pos in positions]
+     span_x = max(xs) - min(xs)
+     span_y = max(ys) - min(ys)
+-    return (
+-        math.isclose(span_x, EXPECTED_HOLE_SPAN_X_MM, abs_tol=HOLE_SPAN_TOLERANCE_MM)
+-        and math.isclose(span_y, EXPECTED_HOLE_SPAN_Y_MM, abs_tol=HOLE_SPAN_TOLERANCE_MM)
++    # The prompt does not fix which board axis carries the 1.575 in span, so
++    # the same pattern rotated 90 degrees is accepted.
++    return any(
++        math.isclose(span_a, EXPECTED_HOLE_SPAN_X_MM, abs_tol=HOLE_SPAN_TOLERANCE_MM)
++        and math.isclose(span_b, EXPECTED_HOLE_SPAN_Y_MM, abs_tol=HOLE_SPAN_TOLERANCE_MM)
++        for span_a, span_b in ((span_x, span_y), (span_y, span_x))
+     )
+ 
+ 
+@@ -126,15 +129,35 @@ def parse_drc_json(raw: str | None) -> dict[str, Any]:
+     unconnected = data.get("unconnected_items") or data.get("unconnected") or []
+     violation_count = len(violations) if isinstance(violations, list) else 0
+     unconnected_count = len(unconnected) if isinstance(unconnected, list) else 0
++    # The task asks to resolve DRC errors and unconnected items; warnings and
++    # user-excluded markers (reported because of --severity-all
++    # --severity-exclusions) do not fail the board.
++    error_count = (
++        sum(1 for item in violations if _is_unexcluded_error(item))
++        if isinstance(violations, list)
++        else 0
++    )
+     return {
+         "available": True,
+         "parse_error": None,
+         "violation_count": violation_count,
++        "error_count": error_count,
+         "unconnected_count": unconnected_count,
+-        "passes": violation_count == 0 and unconnected_count == 0,
++        "passes": error_count == 0 and unconnected_count == 0,
+     }
+ 
+ 
++def _is_unexcluded_error(item: Any) -> bool:
++    if not isinstance(item, dict):
++        return True
++    if item.get("excluded") is True:
++        return False
++    severity = item.get("severity")
++    if not isinstance(severity, str):
++        return True
++    return severity.strip().lower() == "error"
++
++
+ def score_from_text(
+     pcb_text: str,
+     *,

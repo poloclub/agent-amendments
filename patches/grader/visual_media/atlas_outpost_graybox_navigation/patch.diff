@@ -1,0 +1,18 @@
+diff --git a/tasks/visual_media/atlas_outpost_graybox_navigation/scripts/remote_score.py b/tasks/visual_media/atlas_outpost_graybox_navigation/scripts/remote_score.py
+index d2d5e19..8d9002f 100755
+--- a/tasks/visual_media/atlas_outpost_graybox_navigation/scripts/remote_score.py
++++ b/tasks/visual_media/atlas_outpost_graybox_navigation/scripts/remote_score.py
+@@ -203,7 +203,12 @@ def compute_layout_metrics(layout: dict) -> dict:
+     for left, right, weight in layout["graph_edges"]:
+         graph[left].append((right, weight))
+         graph[right].append((left, weight))
+-        zone_counter[segment_zone(left, right)] += weight
++        try:
++            zone_counter[segment_zone(left, right)] += weight
++        except KeyError:
++            # Extra connectors between other anchor pairs still carry routes but
++            # belong to none of the budgeted zones.
++            pass
+ 
+     route_lengths: dict[str, float] = {}
+     for route_name, anchors in ROUTE_SPECS.items():

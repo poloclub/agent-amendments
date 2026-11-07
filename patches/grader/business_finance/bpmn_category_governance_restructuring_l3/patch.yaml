@@ -1,0 +1,19 @@
+id: G.bpmn_category_governance_restructuring_l3
+title: Grader fixes for bpmn_category_governance_restructuring_l3
+family: grader
+category: business_finance
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- business_finance/bpmn_category_governance_restructuring_l3
+diffs:
+  default: patch.diff
+fixes:
+- id: H12b
+  verdict: confirmed (prompt says hyphens, spaces, underscores are equivalent)
+  finding: Hyphenated topic names miss a29–a31, d04
+  fix: Collapse separators, as a50 already does
+defect: 'H12b: Hyphenated topic names miss a29–a31, d04'
+fix: 'H12b: Collapse separators, as a50 already does'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.

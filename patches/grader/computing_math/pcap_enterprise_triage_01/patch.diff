@@ -1,0 +1,70 @@
+diff --git a/tasks/computing_math/pcap_enterprise_triage_01/main.py b/tasks/computing_math/pcap_enterprise_triage_01/main.py
+index b402d66..ccfb1d9 100644
+--- a/tasks/computing_math/pcap_enterprise_triage_01/main.py
++++ b/tasks/computing_math/pcap_enterprise_triage_01/main.py
+@@ -3,7 +3,7 @@ import logging
+ import math
+ import os
+ import re
+-from datetime import datetime
++from datetime import datetime, timezone
+ from dataclasses import dataclass
+ from typing import Any, Dict, Iterable
+ 
+@@ -30,6 +30,20 @@ def _normalize_optional_string(value: Any) -> str | None:
+     return text or None
+ 
+ 
++def _normalize_timestamp(value: Any) -> str:
++    """Render an RFC3339 instant as UTC whole seconds ('...Z'); '+00:00' and
++    fractional seconds (as Wireshark shows them) compare equal to the schema form."""
++    text = _normalize_string(value)
++    match = re.fullmatch(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?(Z|[+-]\d{2}:\d{2})", text)
++    if not match:
++        return text
++    try:
++        parsed = datetime.fromisoformat(match.group(1) + match.group(2).replace("Z", "+00:00"))
++    except ValueError:
++        return text
++    return parsed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
++
++
+ def _normalize_object(value: Any) -> str:
+     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+ 
+@@ -42,7 +56,7 @@ def _normalize_c2_servers(servers: Iterable[dict[str, Any]]) -> list[tuple[str,
+                 _normalize_string(server.get("ip")),
+                 int(server.get("port")),
+                 _normalize_string(server.get("protocol")).lower(),
+-                _normalize_string(server.get("first_seen")),
++                _normalize_timestamp(server.get("first_seen")),
+             )
+         )
+     return sorted(normalized)
+@@ -54,7 +68,7 @@ def _normalize_infection_chain(steps: Iterable[dict[str, Any]]) -> list[tuple[in
+         normalized.append(
+             (
+                 int(step.get("step")),
+-                _normalize_string(step.get("timestamp")),
++                _normalize_timestamp(step.get("timestamp")),
+                 _normalize_string(step.get("src_ip")),
+                 _normalize_string(step.get("dst_ip")),
+                 _normalize_optional_string(step.get("url_or_domain")),
+@@ -283,7 +297,7 @@ def _score_report(actual: dict[str, Any], expected: dict[str, Any]) -> dict[str,
+                     "type": _normalize_string(actual_initial.get("type")).lower(),
+                     "url": _normalize_string(actual_initial.get("url")),
+                     "source_ip": _normalize_string(actual_initial.get("source_ip")),
+-                    "timestamp": _normalize_string(actual_initial.get("timestamp")),
++                    "timestamp": _normalize_timestamp(actual_initial.get("timestamp")),
+                 }
+             ),
+             _normalize_object(
+@@ -291,7 +305,7 @@ def _score_report(actual: dict[str, Any], expected: dict[str, Any]) -> dict[str,
+                     "type": _normalize_string(expected_initial.get("type")).lower(),
+                     "url": _normalize_string(expected_initial.get("url")),
+                     "source_ip": _normalize_string(expected_initial.get("source_ip")),
+-                    "timestamp": _normalize_string(expected_initial.get("timestamp")),
++                    "timestamp": _normalize_timestamp(expected_initial.get("timestamp")),
+                 }
+             ),
+         ),

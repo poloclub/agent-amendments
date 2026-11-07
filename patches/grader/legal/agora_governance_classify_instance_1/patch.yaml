@@ -1,0 +1,19 @@
+id: G.agora_governance_classify_instance_1
+title: Grader fixes for agora_governance_classify_instance_1
+family: grader
+category: legal
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- legal/agora_governance_classify_instance_1
+diffs:
+  default: patch.diff
+fixes:
+- id: H16
+  verdict: confirmed
+  finding: Keyword lists omit the taxonomy's own examples
+  fix: Add only terms copied from the public taxonomy
+defect: 'H16: Keyword lists omit the taxonomy''s own examples'
+fix: 'H16: Add only terms copied from the public taxonomy'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.

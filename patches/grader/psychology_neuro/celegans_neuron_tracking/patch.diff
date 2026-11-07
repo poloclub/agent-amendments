@@ -1,0 +1,42 @@
+diff --git a/tasks/psychology_neuro/celegans_neuron_tracking/main.py b/tasks/psychology_neuro/celegans_neuron_tracking/main.py
+index 100d0a6..d2e33d4 100644
+--- a/tasks/psychology_neuro/celegans_neuron_tracking/main.py
++++ b/tasks/psychology_neuro/celegans_neuron_tracking/main.py
+@@ -71,6 +71,16 @@ def _uv_runtime_prefix(eval_root: str) -> str:
+     )
+ 
+ 
++def _build_runtime_check_command(meta: dict[str, Any], eval_root: str) -> str:
++    shell_command = (
++        f"mkdir -p {shlex.quote(eval_root)} && "
++        + _uv_runtime_prefix(eval_root)
++        + f"uv run --frozen --project {shlex.quote(meta['runtime_env_dir'])} -- "
++        + f"python -c {shlex.quote('import h5py, numpy')}"
++    )
++    return "bash -lc " + shlex.quote(shell_command)
++
++
+ def _build_contract_check_command(meta: dict[str, Any], eval_root: str) -> str:
+     script = textwrap.dedent("""
+         import json
+@@ -358,6 +368,20 @@ async def evaluate(task_cfg, session: cb.DesktopSession) -> list[float]:
+         return [0.0]
+ 
+     eval_root = meta["eval_scratch_root"]
++    # Build the evaluator runtime before touching the submission: if it cannot be
++    # built (no package index, full disk), that is an evaluation error, not a 0.
++    runtime_result = await _run_command(
++        session,
++        _build_runtime_check_command(meta, eval_root),
++        check=False,
++        timeout=1800,
++    )
++    if runtime_result.get("return_code") != 0:
++        raise RuntimeError(
++            f"[{meta['variant_name']}] evaluator runtime unavailable "
++            f"rc={runtime_result.get('return_code')} stderr={str(runtime_result.get('stderr', ''))[:1000]}"
++        )
++
+     contract_result = await _run_command(
+         session,
+         _build_contract_check_command(meta, eval_root),

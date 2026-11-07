@@ -1,0 +1,43 @@
+diff --git a/tasks/engineering/inner_support_elevation_optimization/verification.py b/tasks/engineering/inner_support_elevation_optimization/verification.py
+index 370c420..24ec81d 100644
+--- a/tasks/engineering/inner_support_elevation_optimization/verification.py
++++ b/tasks/engineering/inner_support_elevation_optimization/verification.py
+@@ -5,6 +5,7 @@ import hashlib
+ import io
+ import json
+ import math
++from decimal import Decimal, InvalidOperation
+ from pathlib import Path
+ 
+ CASES = tuple(f"pos_{position}m" for position in range(5))
+@@ -103,7 +104,28 @@ def read_csv(content, answer):
+         if float(row["support_position_m"]) != CASES.index(case):
+             raise ValueError("Invalid case position")
+         for quantity in ("settlement", "disp"):
+-            value = float(row[f"max_{quantity}_mm"])
+-            if not math.isfinite(value) or value != answer[f"{case}_max_{quantity}_mm"]:
++            text = row[f"max_{quantity}_mm"]
++            value = float(text)
++            if not math.isfinite(value) or not _same_reported_value(
++                text, answer[f"{case}_max_{quantity}_mm"]
++            ):
+                 raise ValueError("CSV response disagrees with answer.json")
+     return rows
++
++
++def _decimal_places(text):
++    exponent = Decimal(text.strip()).as_tuple().exponent
++    return max(0, -exponent) if isinstance(exponent, int) else 0
++
++
++def _same_reported_value(text, reported):
++    """Equal, or equal after rounding the more precise value to the other's decimals."""
++    value = float(text)
++    if value == reported:
++        return True
++    try:
++        places = min(_decimal_places(text), _decimal_places(repr(reported)))
++    except InvalidOperation:
++        return False
++    half_step = 0.5 * 10.0**-places
++    return abs(value - reported) <= half_step + 1e-12 * max(1.0, abs(value))

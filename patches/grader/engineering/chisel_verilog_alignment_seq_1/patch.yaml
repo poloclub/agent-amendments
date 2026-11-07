@@ -1,0 +1,25 @@
+id: G.chisel_verilog_alignment_seq_1
+title: Grader fixes for chisel_verilog_alignment_seq_1
+family: grader
+category: engineering
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- engineering/chisel_verilog_alignment_seq_1
+diffs:
+  default: patch.diff
+fixes:
+- id: G19
+  verdict: plausible
+  finding: TASK.md and the prompt name different output paths (plausible)
+  fix: Score the TASK.md path only when the prompt's path is absent
+- id: H23
+  verdict: plausible
+  finding: '`src/main/scala/Fifo.scala:L:C` path form'
+  fix: Strip the optional `src/main/scala/` prefix
+defect: 'G19: TASK.md and the prompt name different output paths (plausible); H23: `src/main/scala/Fifo.scala:L:C`
+  path form'
+fix: 'G19: Score the TASK.md path only when the prompt''s path is absent; H23: Strip the optional `src/main/scala/`
+  prefix'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.

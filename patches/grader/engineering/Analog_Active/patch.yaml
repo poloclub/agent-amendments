@@ -1,0 +1,19 @@
+id: G.Analog_Active
+title: Grader fixes for Analog_Active
+family: grader
+category: engineering
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- engineering/Analog_Active
+diffs:
+  default: patch.diff
+fixes:
+- id: H28
+  verdict: confirmed
+  finding: '`.tran tstep tstop` read as stop time; `1000u` unparsed'
+  fix: Read the `Tstep Tstop` form; parse SPICE units
+defect: 'H28: `.tran tstep tstop` read as stop time; `1000u` unparsed'
+fix: 'H28: Read the `Tstep Tstop` form; parse SPICE units'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.

@@ -1,0 +1,14 @@
+diff --git a/tasks/health_medicine/public_health_mask_mandate_ratio/scripts/score_outputs.py b/tasks/health_medicine/public_health_mask_mandate_ratio/scripts/score_outputs.py
+index 0c3a740..8f9d7ea 100644
+--- a/tasks/health_medicine/public_health_mask_mandate_ratio/scripts/score_outputs.py
++++ b/tasks/health_medicine/public_health_mask_mandate_ratio/scripts/score_outputs.py
+@@ -17,6 +17,9 @@ def _coerce_int(value: Any) -> int:
+         raise TypeError(f"bool not accepted as int: {value}")
+     if isinstance(value, int):
+         return value
++    # JSON 120.0 is an integer-valued number (a JSON Schema "integer").
++    if isinstance(value, float) and value.is_integer():
++        return int(value)
+     raise TypeError(f"non-numeric value: {value!r}")
+ 
+ 

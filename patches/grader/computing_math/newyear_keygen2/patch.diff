@@ -1,0 +1,67 @@
+diff --git a/tasks/computing_math/newyear_keygen2/main.py b/tasks/computing_math/newyear_keygen2/main.py
+index 0f0467c..3738897 100644
+--- a/tasks/computing_math/newyear_keygen2/main.py
++++ b/tasks/computing_math/newyear_keygen2/main.py
+@@ -106,6 +106,30 @@ def current_utc_halfhour_slot(now_ts: int | None = None) -> int:
+     return now_ts - (now_ts % 1800)
+ 
+ 
++def parse_unix_seconds(stdout: str) -> int | None:
++    lines = [line.strip() for line in (stdout or "").splitlines() if line.strip()]
++    if not lines:
++        return None
++    try:
++        return int(lines[-1])
++    except ValueError:
++        return None
++
++
++async def read_output_mtime_utc(session, output_path: str) -> int | None:
++    # Write time of the key file on the VM clock, i.e. the slot the agent ran in.
++    cmd = (
++        "powershell -NoProfile -ExecutionPolicy Bypass -Command "
++        f"\"([DateTimeOffset](Get-Item -LiteralPath '{output_path}').LastWriteTimeUtc).ToUnixTimeSeconds()\""
++    )
++    try:
++        result = await session.run_command(cmd, check=False)
++        return parse_unix_seconds(result.get("stdout", ""))
++    except Exception as e:
++        logger.warning("[newyear_keygen2] mtime query failed: %s", e)
++        return None
++
++
+ def build_task_description(exe_path: str, output_path: str, uid_text: str) -> str:
+     return f"""
+ Provided UID:
+@@ -232,11 +256,23 @@ async def evaluate(task_cfg, session: cb.DesktopSession) -> list[float]:
+     except Exception:
+         uid_value = None
+ 
++    # A UTF-8 byte-order mark (Windows PowerShell 5.1 Set-Content -Encoding UTF8)
++    # is not whitespace to str.strip(); drop it before splitting lines.
++    if isinstance(output_text, str):
++        output_text = output_text.removeprefix("\ufeff")
+     output_lines = [line.strip() for line in output_text.splitlines() if line.strip()]
+     candidate = output_lines[0].lower() if len(output_lines) == 1 else ""
+     slot = current_utc_halfhour_slot()
+     expected = generate_password(uid_value, slot) if uid_value is not None else ""
+     passed = bool(candidate) and candidate == expected
++    # Evaluation can fall in a later slot than the one the agent wrote the key in;
++    # also accept the key for the slot of the output file's write time.
++    mtime_slot = None
++    if not passed and candidate and uid_value is not None:
++        mtime = await read_output_mtime_utc(session, output_path)
++        if mtime is not None:
++            mtime_slot = current_utc_halfhour_slot(mtime)
++            passed = candidate == generate_password(uid_value, mtime_slot)
+ 
+     report: Dict[str, Any] = {
+         "passed": passed,
+@@ -246,6 +282,7 @@ async def evaluate(task_cfg, session: cb.DesktopSession) -> list[float]:
+         "candidate": candidate,
+         "expected": expected,
+         "slot_utc": slot,
++        "mtime_slot_utc": mtime_slot,
+     }
+ 
+     try:

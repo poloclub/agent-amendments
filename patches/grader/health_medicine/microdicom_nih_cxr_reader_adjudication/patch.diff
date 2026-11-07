@@ -1,0 +1,14 @@
+diff --git a/tasks/health_medicine/microdicom_nih_cxr_reader_adjudication/main.py b/tasks/health_medicine/microdicom_nih_cxr_reader_adjudication/main.py
+index 0b733ad..fb9b105 100644
+--- a/tasks/health_medicine/microdicom_nih_cxr_reader_adjudication/main.py
++++ b/tasks/health_medicine/microdicom_nih_cxr_reader_adjudication/main.py
+@@ -205,7 +205,8 @@ def _parse_decimal(value: str) -> Decimal:
+ 
+ 
+ def _parse_tsv(text: str, expected_headers: list[str]) -> list[dict[str, str]]:
+-    normalized = _normalize_text(text)
++    # Drop a UTF-8 byte-order mark (PowerShell 5.1 -Encoding UTF8) before the header.
++    normalized = _normalize_text(text.removeprefix("\ufeff"))
+     if not normalized:
+         raise ValueError("empty TSV payload")
+     reader = csv.DictReader(io.StringIO(normalized), delimiter="\t")

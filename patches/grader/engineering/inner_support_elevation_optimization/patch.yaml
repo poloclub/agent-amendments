@@ -1,0 +1,19 @@
+id: G.inner_support_elevation_optimization
+title: Grader fixes for inner_support_elevation_optimization
+family: grader
+category: engineering
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- engineering/inner_support_elevation_optimization
+diffs:
+  default: patch.diff
+fixes:
+- id: H27
+  verdict: confirmed
+  finding: Exact float equality, CSV vs JSON
+  fix: Agree to the precision of the less precise side
+defect: 'H27: Exact float equality, CSV vs JSON'
+fix: 'H27: Agree to the precision of the less precise side'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.

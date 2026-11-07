@@ -1,0 +1,124 @@
+diff --git a/tasks/computing_math/dit_pipeline_cfg_alignment_fid_256_001/scripts/score_outputs.py b/tasks/computing_math/dit_pipeline_cfg_alignment_fid_256_001/scripts/score_outputs.py
+index b6cc61f..31b2638 100644
+--- a/tasks/computing_math/dit_pipeline_cfg_alignment_fid_256_001/scripts/score_outputs.py
++++ b/tasks/computing_math/dit_pipeline_cfg_alignment_fid_256_001/scripts/score_outputs.py
+@@ -119,8 +119,14 @@ def _diffusers_stubs():
+     module_names = [
+         "diffusers",
+         "diffusers.models",
++        "diffusers.models.autoencoders",
++        "diffusers.models.autoencoders.autoencoder_kl",
++        "diffusers.models.transformers",
++        "diffusers.models.transformers.dit_transformer_2d",
+         "diffusers.schedulers",
++        "diffusers.schedulers.scheduling_utils",
+         "diffusers.utils",
++        "diffusers.utils.import_utils",
+         "diffusers.utils.torch_utils",
+         "diffusers.pipelines",
+         "diffusers.pipelines.pipeline_utils",
+@@ -129,34 +135,57 @@ def _diffusers_stubs():
+ 
+     diffusers = types.ModuleType("diffusers")
+     models = types.ModuleType("diffusers.models")
++    autoencoders = types.ModuleType("diffusers.models.autoencoders")
++    autoencoder_kl = types.ModuleType("diffusers.models.autoencoders.autoencoder_kl")
++    transformers = types.ModuleType("diffusers.models.transformers")
++    dit_transformer_2d = types.ModuleType("diffusers.models.transformers.dit_transformer_2d")
+     schedulers = types.ModuleType("diffusers.schedulers")
++    scheduling_utils = types.ModuleType("diffusers.schedulers.scheduling_utils")
+     utils = types.ModuleType("diffusers.utils")
++    import_utils = types.ModuleType("diffusers.utils.import_utils")
+     torch_utils = types.ModuleType("diffusers.utils.torch_utils")
+     pipelines = types.ModuleType("diffusers.pipelines")
+     pipeline_utils = types.ModuleType("diffusers.pipelines.pipeline_utils")
+ 
+-    models.AutoencoderKL = _AutoencoderKL
+-    models.DiTTransformer2DModel = _DiTTransformer2DModel
+-    diffusers.AutoencoderKL = models.AutoencoderKL
+-    diffusers.DiTTransformer2DModel = models.DiTTransformer2DModel
+-    schedulers.KarrasDiffusionSchedulers = _KarrasDiffusionSchedulers
+-    utils.is_torch_xla_available = lambda: False
++    # Expose each stub at every public path real diffusers 0.35.1 offers
++    # (package root, subpackage re-export and defining module).
++    for module in (diffusers, models, autoencoders, autoencoder_kl):
++        module.AutoencoderKL = _AutoencoderKL
++    for module in (diffusers, models, transformers, dit_transformer_2d):
++        module.DiTTransformer2DModel = _DiTTransformer2DModel
++    for module in (diffusers, schedulers, scheduling_utils):
++        module.KarrasDiffusionSchedulers = _KarrasDiffusionSchedulers
++    for module in (utils, import_utils):
++        module.is_torch_xla_available = lambda: False
+     torch_utils.randn_tensor = _randn_tensor
+-    pipeline_utils.DiffusionPipeline = _DiffusionPipeline
+-    pipeline_utils.ImagePipelineOutput = _ImagePipelineOutput
++    for module in (diffusers, pipelines, pipeline_utils):
++        module.DiffusionPipeline = _DiffusionPipeline
++        module.ImagePipelineOutput = _ImagePipelineOutput
+ 
+     diffusers.models = models
++    models.autoencoders = autoencoders
++    autoencoders.autoencoder_kl = autoencoder_kl
++    models.transformers = transformers
++    transformers.dit_transformer_2d = dit_transformer_2d
+     diffusers.schedulers = schedulers
++    schedulers.scheduling_utils = scheduling_utils
+     diffusers.utils = utils
+     diffusers.pipelines = pipelines
++    utils.import_utils = import_utils
+     utils.torch_utils = torch_utils
+     pipelines.pipeline_utils = pipeline_utils
+ 
+     injected = {
+         "diffusers": diffusers,
+         "diffusers.models": models,
++        "diffusers.models.autoencoders": autoencoders,
++        "diffusers.models.autoencoders.autoencoder_kl": autoencoder_kl,
++        "diffusers.models.transformers": transformers,
++        "diffusers.models.transformers.dit_transformer_2d": dit_transformer_2d,
+         "diffusers.schedulers": schedulers,
++        "diffusers.schedulers.scheduling_utils": scheduling_utils,
+         "diffusers.utils": utils,
++        "diffusers.utils.import_utils": import_utils,
+         "diffusers.utils.torch_utils": torch_utils,
+         "diffusers.pipelines": pipelines,
+         "diffusers.pipelines.pipeline_utils": pipeline_utils,
+@@ -203,7 +232,8 @@ class _DummyTransformer:
+         *,
+         timestep: torch.Tensor,
+         class_labels: torch.Tensor,
+-    ) -> SimpleNamespace:
++        return_dict: bool = True,
++    ) -> SimpleNamespace | tuple[torch.Tensor]:
+         batch, channels, _, _ = latent_model_input.shape
+         class_term = class_labels.float().reshape(batch, 1, 1, 1)
+         time_term = timestep.float().reshape(batch, 1, 1, 1)
+@@ -218,6 +248,8 @@ class _DummyTransformer:
+             dim=1,
+         )
+         sample = torch.cat([primary, extra], dim=1)
++        if not return_dict:
++            return (sample,)
+         return SimpleNamespace(sample=sample)
+ 
+ 
+@@ -239,10 +271,16 @@ class _DummyScheduler:
+         model_output: torch.Tensor,
+         timestep: torch.Tensor,
+         latent_model_input: torch.Tensor,
+-    ) -> SimpleNamespace:
+-        del timestep
++        generator: torch.Generator | None = None,
++        return_dict: bool = True,
++    ) -> SimpleNamespace | tuple[torch.Tensor]:
++        # generator/return_dict mirror DDPMScheduler.step; this dummy step is deterministic
++        del timestep, generator
+         update = model_output[:, : latent_model_input.shape[1]]
+-        return SimpleNamespace(prev_sample=latent_model_input - 0.1 * update)
++        prev_sample = latent_model_input - 0.1 * update
++        if not return_dict:
++            return (prev_sample,)
++        return SimpleNamespace(prev_sample=prev_sample)
+ 
+ 
+ def _instantiate_pipeline(module: Any, *, variance_type: str, has_scale_model_input: bool):

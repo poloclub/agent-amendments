@@ -1,0 +1,71 @@
+diff --git a/tasks/business_finance/digital_marketing_audience_segmentation_1/scripts/evaluate_segmentation.py b/tasks/business_finance/digital_marketing_audience_segmentation_1/scripts/evaluate_segmentation.py
+index 3250e76..f261ffe 100644
+--- a/tasks/business_finance/digital_marketing_audience_segmentation_1/scripts/evaluate_segmentation.py
++++ b/tasks/business_finance/digital_marketing_audience_segmentation_1/scripts/evaluate_segmentation.py
+@@ -136,9 +136,54 @@ def _parse_tsv(text: str) -> list:
+     return list(reader)
+ 
+ 
++# Equivalent spellings of the comparison operators (the brief writes "=" and ">").
++_OPERATOR_ALIASES = {
++    "=": "==", "==": "==", "eq": "==", "equals": "==", "equal": "==", "equal_to": "==", "is": "==",
++    "!=": "!=", "<>": "!=", "ne": "!=", "neq": "!=", "not_equal": "!=", "not_equals": "!=",
++    ">": ">", "gt": ">", "greater_than": ">",
++    ">=": ">=", "=>": ">=", "gte": ">=", "ge": ">=", "\u2265": ">=",
++    "greater_than_or_equal": ">=", "greater_than_or_equal_to": ">=", "at_least": ">=",
++    "<": "<", "lt": "<", "less_than": "<",
++    "<=": "<=", "=<": "<=", "lte": "<=", "le": "<=", "\u2264": "<=",
++    "less_than_or_equal": "<=", "less_than_or_equal_to": "<=", "at_most": "<=",
++}
++
++
++def _normalize_operator(op) -> str:
++    text = str(op).strip().lower()
++    return _OPERATOR_ALIASES.get("_".join(text.split()), text)
++
++
++def _normalize_value(val) -> str:
++    """Compare 3, 3.0, "3" and True/1 as the same value."""
++    if isinstance(val, bool):
++        return str(int(val))
++    text = str(val).strip()
++    if text.lower() in ("true", "false"):
++        return "1" if text.lower() == "true" else "0"
++    try:
++        number = float(text)
++    except ValueError:
++        return text
++    return str(int(number)) if number.is_integer() else repr(number)
++
++
++def _channel_key(name) -> str:
++    """'SMS', 'sms'; 'Push Notification', 'push_notifications', 'push' -> one key."""
++    key = "_".join(str(name).strip().lower().replace("-", " ").split())
++    for suffix in ("_notifications", "_notification"):
++        if key.endswith(suffix):
++            key = key[: -len(suffix)]
++    return key
++
++
+ def _predicate_key(p: dict) -> tuple:
+     """Normalize a filter-predicate dict to a comparable tuple."""
+-    return (str(p.get("field", "")), str(p.get("operator", "")), str(p.get("value", "")))
++    return (
++        str(p.get("field", "")),
++        _normalize_operator(p.get("operator", "")),
++        _normalize_value(p.get("value", "")),
++    )
+ 
+ 
+ def _normalize_bool(val: str) -> str:
+@@ -170,8 +215,8 @@ def _score_segment_definition(out: dict, ref: dict) -> float:
+ 
+     # activation_channels keys
+     total += 1
+-    out_ch = set(out.get("activation_channels", {}).keys())
+-    ref_ch = set(ref.get("activation_channels", {}).keys())
++    out_ch = {_channel_key(k) for k in out.get("activation_channels", {}).keys()}
++    ref_ch = {_channel_key(k) for k in ref.get("activation_channels", {}).keys()}
+     if out_ch == ref_ch:
+         checks += 1
+ 
