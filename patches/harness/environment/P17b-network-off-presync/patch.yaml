@@ -1,0 +1,18 @@
+id: P17b
+title: 'Network off: pre-sync the task runtime from its uv.lock, then cut'
+family: harness
+category: environment
+status: experimental
+introduced: '2026-11-07'
+flags:
+  ALE_P17_PRESYNC: 1 = on (with ALE_P17)
+diffs:
+  netoff: patch.diff
+depends_on:
+- P17
+- P5b
+conflicts_with: []
+defect: Under P17 a task that ships its runtime only as `pyproject.toml` + `uv.lock` (and tells the agent
+  to `uv sync`) cannot be installed offline.
+fix: Before the agent phase, connect a temporary bridge, run `uv sync --frozen` for each staged lock through
+  the agent's own uv wrapper, then disconnect and verify the cut. Failure fails the run.
