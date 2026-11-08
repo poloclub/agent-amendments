@@ -29,6 +29,10 @@ stacks:
     description: P+CL+B with task-declared network isolation.
     extends: full
     add: [P17, P17b, P17x]
+  full_p21:
+    description: P+CL+B with structured tool calls after compaction.
+    extends: full
+    add: [P21]
   graders:
     description: The full tree with every adopted grader fix (rescoring frozen outputs; no agent run).
     extends: full

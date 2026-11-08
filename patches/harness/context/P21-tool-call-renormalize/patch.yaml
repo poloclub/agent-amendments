@@ -1,0 +1,18 @@
+id: P21
+title: Keep preserved tool calls structured after compaction
+family: harness
+category: context
+status: experimental
+introduced: '2026-11-08'
+flags:
+  ALE_P21: 1 = on
+diffs:
+  full_p21: patch.diff
+depends_on: []
+conflicts_with: []
+defect: The first request after an in-place compaction serializes preserved tool calls and results as
+  text, so the model copies the text form and its next calls never run (135 such turns, all the first
+  turn after a compaction).
+fix: Re-normalize `tool_use` blocks to function calls and user messages holding only tool results to tool
+  messages.
+evidence: 'Offline: every compaction''s first request rebuilt; text calls become structured.'
