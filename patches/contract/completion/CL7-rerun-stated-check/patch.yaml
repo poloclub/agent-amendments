@@ -1,0 +1,23 @@
+id: CL7
+title: Rerun the evaluator command the task states, and flag stale checks
+family: contract
+category: completion
+status: experimental
+introduced: '2026-11-07'
+flags:
+  ALE_CL7: 1 = on
+  ALE_CL7_BUDGET_S: time budget
+  ALE_CL7_CASE_S: per-case budget
+  ALE_CL7_FOLDS: folds
+  ALE_CL7_TMP: scratch dir
+diffs:
+  newarm: patch.diff
+depends_on:
+- CL3
+- CL4
+- CL1b
+conflicts_with: []
+defect: Agents ran the task's own public check early, then changed their code and never re-ran it.
+fix: After the named outputs pass, re-run the entry command the task's public text states (bounded, until
+  it passes or hits its cap); at the time checks, add a notice when the last run of that command is older
+  than the agent's latest code change.
