@@ -1,0 +1,18 @@
+id: P19
+title: Octave Qt dialogs render offscreen
+family: harness
+category: environment
+status: experimental
+introduced: '2026-11-07'
+flags:
+  ALE_P19: 1 = on
+  ALE_P19_PREV_QT_QPA_PLATFORM: internal (restore value)
+diffs:
+  newarm: patch.diff
+depends_on: []
+conflicts_with: []
+defect: Octave 6.4's Qt dialogs (waitbar, errordlg) abort the process with "stack smashing detected" under
+  the image's DISPLAY=:0, so a prompted matRad launcher dies with no message.
+fix: Before the agent phase, give every conda/micromamba env that ships Octave an activation script exporting
+  `QT_QPA_PLATFORM=offscreen` (restored on deactivate).
+evidence: 'Offline: the abort is gone; grader replay unchanged.'

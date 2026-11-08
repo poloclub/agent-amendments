@@ -1,0 +1,867 @@
+diff --git a/ale_run/agents/ale_claw/deployer.py b/ale_run/agents/ale_claw/deployer.py
+index bf3587f..c70a0f3 100644
+--- a/ale_run/agents/ale_claw/deployer.py
++++ b/ale_run/agents/ale_claw/deployer.py
+@@ -334,7 +334,7 @@ class AleClawDeployer(BaseAgentDeployer):
+         # Contract layer: CL3 (DONE gate), CL4 (late checkpoints), CL1b (public contract
+         # files re-attached after compaction) share one gate over the prompt's named outputs.
+         cl_flags = {k: os.environ.get(f"ALE_{k}") == "1"
+-                    for k in ("CL1", "CL1B", "CL3", "CL4", "CL4B", "CL3B", "CL5")}
++                    for k in ("CL1", "CL1B", "CL3", "CL4", "CL4B", "CL3B", "CL5", "CL7")}
+         cl_gate = None
+         if any(cl_flags.values()):
+             from .harness.contract_layer import ContractGate
+@@ -344,10 +344,12 @@ class AleClawDeployer(BaseAgentDeployer):
+                     return await _exec_tool._execute(cmd, None, timeout_s)
+                 cl_gate = ContractGate(prompt, _cl_vm_exec,
+                                        events_path=work_dir / "contract_layer_events.jsonl")
+-                cl_gate.cl3 = cl_flags["CL3"] or cl_flags["CL3B"] or cl_flags["CL5"]
++                cl_gate.cl3 = cl_flags["CL3"] or cl_flags["CL3B"] or cl_flags["CL5"] or cl_flags["CL7"]
+                 cl_gate.cl4 = cl_flags["CL4"] or cl_flags["CL4B"]
+                 cl_gate.b1, cl_gate.b2, cl_gate.b3 = cl_flags["CL4B"], cl_flags["CL3B"], cl_flags["CL5"]
+-                if cl_flags["CL1B"] or cl_flags["CL5"]:
++                cl_gate.cl7 = cl_flags["CL7"]
++                cl_gate.transcript_path = session_mgr.transcript_path
++                if cl_flags["CL1B"] or cl_flags["CL5"] or cl_flags["CL7"]:
+                     cl_gate.contract_texts = await cl_gate.load_contract_files()
+                 if cl_flags["CL1B"]:
+                     for _p, _body in cl_gate.contract_texts:
+diff --git a/ale_run/agents/ale_claw/harness/contract_layer.py b/ale_run/agents/ale_claw/harness/contract_layer.py
+index 761ec6d..a2526f6 100644
+--- a/ale_run/agents/ale_claw/harness/contract_layer.py
++++ b/ale_run/agents/ale_claw/harness/contract_layer.py
+@@ -415,6 +415,9 @@ class ContractGate:
+         self.contract_texts: List[tuple[str, str]] = []
+         self.b2_fired = False
+         self.b3_fired = False
++        self.cl7 = False                 # CL7: rerun the evaluator's stated entry command (ALE_CL7)
++        self.transcript_path = None      # CL7 v2 D: the session transcript, set by the deployer
++        self.cl7_gate = None
+         self._log("init", contract=self.contract, wall_s=self.wall_s)
+ 
+     @property
+@@ -469,7 +472,20 @@ class ContractGate:
+     # ---- B2 (CL3b) public checker nudge, B3 (CL5) checker agent -------------------
+ 
+     async def _post_pass_checks(self, obs: Dict[str, Any]) -> Optional[str]:
+-        """Run once each after the named outputs pass: B2, then B3. Return a message or None."""
++        """After the named outputs pass: CL7 (until it passes or hits its cap), then B2 and B3 once each."""
++        if self.cl7:
++            try:
++                if self.cl7_gate is None:
++                    from .contract_layer_rerun import RerunGate
++                    self.cl7_gate = RerunGate(self.prompt, self.contract, self.contract_texts, self.vm_exec,
++                                              self._log, lambda: self.wall_s - (time.monotonic() - self.t0))
++                msg = await self.cl7_gate.check()
++            except Exception as e:  # noqa: BLE001 - fail open: never block DONE on harness error
++                self._log("cl7_error", error=f"{type(e).__name__}: {e}"[:300])
++                self.cl7 = False
++                msg = None
++            if msg:
++                return msg
+         if self.b2 and not self.b2_fired and self.used_fn is not None:
+             unused = [p for p in self.contract.get("public_checkers") or []
+                       if not self.used_fn(os.path.basename(p))]
+@@ -638,15 +654,42 @@ class ContractGate:
+             self._log("cl4_pass", frac=round(frac, 3))
+             if self.b1:
+                 msg = self.render_keep_best(obs, frac, remaining_min)
++                msg = self._with_stale(msg, frac)
+                 self._log("cl4b_keep_best", frac=round(frac, 3), message=msg)
+                 return msg
+             return None
+         prev = getattr(self, "_cl4_prev", None)
+-        msg = self.render_checkpoint(obs, failing, frac, remaining_min, prev)
++        msg = self._with_stale(self.render_checkpoint(obs, failing, frac, remaining_min, prev), frac)
+         self._cl4_prev = {"obs": obs, "failing": failing}
+         self._log("cl4_checkpoint", frac=round(frac, 3), failing=failing, message=msg)
+         return msg
+ 
++    def _with_stale(self, msg: str, frac: float) -> str:
++        """CL7 v2 D: append the check-age notice when the stated command is older than the agent's code."""
++        if not (self.cl7 and self.transcript_path):
++            return msg
++        try:
++            from .contract_layer_rerun import find_entry, render_stale, stale_evidence
++            entry = (self.cl7_gate.entry if self.cl7_gate is not None else None) or find_entry(self.prompt, self.contract_texts)
++            if not entry:
++                return msg
++            entries = []
++            for ln in open(self.transcript_path, encoding="utf-8", errors="replace"):
++                try:
++                    entries.append(json.loads(ln))
++                except ValueError:
++                    pass
++            ev = stale_evidence(entries, entry, self.contract.get("roots") or [], time.time())
++            if ev is None:
++                self._log("cl7v2_stale_silent", frac=round(frac, 3))
++                return msg
++            note = render_stale(ev, entry)
++            self._log("cl7v2_stale_fire", frac=round(frac, 3), last_run=ev["last_run"], changed=ev["changed"], message=note)
++            return msg + "\n\n" + note
++        except Exception as e:  # never let the notice break a time check
++            self._log("cl7v2_stale_error", error=str(e)[:200])
++            return msg
++
+     def render_keep_best(self, obs, frac, remaining_min) -> str:
+         """B1 (CL4b): the outputs exist; make sure they hold the best result so far."""
+         out = [f"[Harness time check: about {remaining_min:.0f} of {self.wall_s / 60:.0f} minutes remain; "
+diff --git a/ale_run/agents/ale_claw/harness/contract_layer_rerun.py b/ale_run/agents/ale_claw/harness/contract_layer_rerun.py
+new file mode 100644
+index 0000000..3faff72
+--- /dev/null
++++ b/ale_run/agents/ale_claw/harness/contract_layer_rerun.py
+@@ -0,0 +1,753 @@
++"""CL7 (ALE_CL7=1): rerun the evaluator's stated entry command at DONE, on public inputs. Local trial patch.
++
++When the task prompt says the evaluator will later run a command on an input it supplies (for
++example "the evaluator can later run: `bash output/predict.sh <hidden_test_dir> output/output.csv`
++from the task root"), the DONE gate copies the task root to a scratch directory, removes the
++required outputs from the copy, and runs that command there on inputs built from public files:
++
++  * every public example input the task text names (a dummy/example/sample directory, or the
++    directory a worked example of the same command uses);
++  * with the tabular hold-out adapter, chosen only by the layout it observes: when an example holds
++    one CSV whose columns are a strict subset of a public CSV's, the public rows as a test
++    (in-sample) and K held-out slices that keep the example's per-group row count (grouped by the
++    example's first column when its values repeat) and train on the rest.
++
++Each case records exit code, timeout, the stderr tail, the last source location in a traceback,
++which required files the run created and the output's row count. It checks no values, so stated
++value rules stay with the agent. The agent's files are never changed: the output directory is
++compared before and after each case and restored from a backup if a run wrote outside its copy.
++The gate never reads grader code, references, hidden inputs or scores.
++
++Limits: ALE_CL7_CASE_S per case (default 600 s), ALE_CL7_BUDGET_S for all cases (default 1500 s),
++ALE_CL7_FOLDS held-out slices (default 5), CL7_MAX_REJECTIONS reruns that reject (then accept).
++"""
++
++from __future__ import annotations
++
++import base64
++import json
++import os
++import re
++import shlex
++import time
++from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
++
++CL7_MAX_REJECTIONS = 2
++_CMD_START = re.compile(r"^(?:bash|sh|python3?|Rscript|uv run|\./)\s*\S")
++_PLACEHOLDER = re.compile(r"<([A-Za-z][A-Za-z0-9_ -]{0,40})>")
++_EVAL_CUE = re.compile(
++    r"(evaluator|grader|scorer|checker|harness)[^.`]{0,60}\b(will|can|may|later|then)?\s*"
++    r"(later\s+)?(run|invoke|execute|call)|will be (run|executed|invoked)", re.I)
++_EXAMPLE_COMPONENT = re.compile(r"^(dummy|example|examples|sample|samples|toy|demo)([_-][A-Za-z0-9_-]*)?$", re.I)
++_OUT_PLACEHOLDER = re.compile(r"out", re.I)
++
++
++def _commands(text: str) -> List[Tuple[int, str]]:
++    """(offset, command) for inline `...` spans and fenced blocks that look like commands."""
++    out = []
++    for m in re.finditer(r"```[A-Za-z]*\n(.*?)```", text, re.S):
++        body = " ".join(line.strip() for line in m.group(1).strip().splitlines() if line.strip())
++        out.append((m.start(), body))
++    stripped = re.sub(r"```.*?```", lambda m: " " * len(m.group(0)), text, flags=re.S)
++    for m in re.finditer(r"`([^`\n]+)`", stripped):
++        out.append((m.start(), m.group(1).strip()))
++    return [(o, c) for o, c in sorted(out) if _CMD_START.match(c)]
++
++
++def find_entry(prompt: str, texts: List[Tuple[str, str]]) -> Optional[Dict[str, Any]]:
++    """The command the task says the evaluator will run, with its placeholder and the task root.
++
++    Only the prompt and public task files are read; the first command that has a <placeholder> and
++    an evaluator cue in the 400 characters before it wins."""
++    for src, text in [("task prompt", prompt)] + [(p, b) for p, b in texts]:
++        for off, cmd in _commands(text):
++            ph = _PLACEHOLDER.findall(cmd)
++            if not ph:
++                continue
++            before = text[max(0, off - 400):off]
++            cues = list(_EVAL_CUE.finditer(before))
++            if not cues:
++                continue
++            inputs = [p for p in ph if not _OUT_PLACEHOLDER.search(p)] or ph[:1]
++            # quote from the start of the sentence that holds the last cue up to the command
++            head = before[:cues[-1].start()]
++            cut = max(head.rfind(". "), head.rfind("\n\n"), head.rfind(".\n"))
++            quote = before[cut + 1:].strip() + f" `{cmd}`"
++            return {"command": cmd, "input_placeholder": inputs[0], "placeholders": ph,
++                    "source": src, "quote": re.sub(r"\s+", " ", quote)[-500:],
++                    "from_root": bool(re.search(r"from the task root", text[off:off + 300], re.I))}
++    return None
++
++
++def find_root(entry: Dict[str, Any], prompt: str, contract: Dict[str, Any]) -> Optional[str]:
++    """Task root: the prefix that turns the command's relative script path into a path the prompt names."""
++    paths = re.findall(r"/[A-Za-z0-9_.\-/]+", prompt)
++    for tok in shlex.split(entry["command"].replace("<", "_").replace(">", "_")):
++        if tok.startswith("/") and os.path.basename(tok) and tok in paths:
++            for r in contract.get("roots") or []:
++                if tok.startswith(r.rstrip("/") + "/"):
++                    return os.path.dirname(r.rstrip("/"))
++        if "/" in tok and not tok.startswith(("/", "-")):
++            for p in paths:
++                if p.endswith("/" + tok):
++                    return p[: -len(tok) - 1]
++    roots = contract.get("roots") or []
++    if entry.get("from_root") and len(roots) == 1:
++        return os.path.dirname(roots[0].rstrip("/"))
++    return None
++
++
++def find_examples(entry: Dict[str, Any], root: str, prompt: str, texts: List[Tuple[str, str]]) -> List[str]:
++    """Public example inputs: worked instances of the same command, then example-named directories."""
++    out: List[str] = []
++    cmd = entry["command"]
++    pat = re.escape(cmd)
++    for ph in entry["placeholders"]:
++        pat = pat.replace(re.escape(f"<{ph}>"), r"(\S+)", 1)
++    rx = re.compile(pat)
++    idx = entry["placeholders"].index(entry["input_placeholder"])
++    for _, text in [("prompt", prompt)] + list(texts):
++        for _, c in _commands(text):
++            m = rx.fullmatch(c)
++            if m and "<" not in m.group(idx + 1):
++                p = m.group(idx + 1)
++                out.append(p if p.startswith("/") else os.path.normpath(os.path.join(root, p)))
++    for p in re.findall(r"/[A-Za-z0-9_.\-/]+", prompt + "\n" + "\n".join(b for _, b in texts)):
++        if not p.startswith(root.rstrip("/") + "/"):
++            continue
++        parts = p.split("/")
++        for i, comp in enumerate(parts):
++            if _EXAMPLE_COMPONENT.match(comp):
++                out.append("/".join(parts[: i + 1]))
++                break
++    seen, uniq = set(), []
++    for p in out:
++        if p not in seen:
++            seen.add(p)
++            uniq.append(p)
++    return uniq[:4]
++
++
++def public_csvs(root: str, prompt: str, texts: List[Tuple[str, str]], examples: List[str]) -> List[str]:
++    """CSV files the task text names under the task root, outside example directories and outputs."""
++    out = []
++    for p in re.findall(r"/[A-Za-z0-9_.\-/]+\.csv", prompt + "\n" + "\n".join(b for _, b in texts)):
++        if p.startswith(root.rstrip("/") + "/") and "/output/" not in p and \
++                not any(p.startswith(e.rstrip("/") + "/") for e in examples) and p not in out:
++            out.append(p)
++    return out
++
++
++# --------------------------------------------------------------------------------------------
++# VM-side helper (stdlib only), written once to <tmp>/cl7_vm.py and called per step.
++# --------------------------------------------------------------------------------------------
++VM_HELPER = r'''
++import csv, hashlib, json, os, random, shutil, subprocess, sys, time
++SKIP_DIRS = {".uv_cache", "__pycache__", ".git", ".cache", ".runtime_env"}
++BIG = 200 * 1024 * 1024
++
++def walk_files(top):
++    for d, dirs, files in os.walk(top):
++        dirs[:] = [x for x in dirs if x not in SKIP_DIRS and not os.path.islink(os.path.join(d, x))]
++        for f in files:
++            yield os.path.join(d, f)
++
++def snapshot(out_dir, skip):
++    snap = {}
++    for p in walk_files(out_dir):
++        if p in skip:
++            continue
++        try:
++            st = os.lstat(p)
++            snap[p] = [st.st_size, st.st_mtime_ns]
++        except OSError:
++            pass
++    return snap
++
++def md5(p):
++    h = hashlib.md5()
++    with open(p, "rb") as f:
++        for b in iter(lambda: f.read(1 << 20), b""):
++            h.update(b)
++    return h.hexdigest()
++
++def read_header(p):
++    with open(p, newline="") as f:
++        return next(csv.reader(f), [])
++
++def prepare(a):
++    tmp, root, req = a["tmp"], a["root"], a["required"]
++    os.makedirs(tmp, exist_ok=True)
++    out_dir = os.path.join(root, "output")
++    res = {"examples": [], "cases": [], "notes": []}
++    snap = snapshot(out_dir, set())
++    bk = os.path.join(tmp, "backup")
++    if os.path.isdir(bk):
++        shutil.rmtree(bk)
++    for p in snap:
++        if snap[p][0] <= BIG:
++            dst = os.path.join(bk, os.path.relpath(p, out_dir))
++            os.makedirs(os.path.dirname(dst), exist_ok=True)
++            shutil.copy2(p, dst, follow_symlinks=False)
++    json.dump(snap, open(os.path.join(tmp, "snapshot.json"), "w"))
++    code = {}
++    for p in sorted(snap):
++        if p not in req and snap[p][0] <= BIG and not p.endswith((".csv", ".json", ".txt", ".h5ad", ".npz", ".pkl")):
++            code[os.path.relpath(p, root)] = md5(p)
++    res["candidate"] = code
++    # code that names the task root by absolute path reads or writes the real files, not the copy's
++    absp = []
++    for rel in code:
++        p = os.path.join(root, rel)
++        try:
++            if os.path.getsize(p) < 2 * 1024 * 1024 and root.rstrip("/").encode() in open(p, "rb").read():
++                absp.append(rel)
++        except OSError:
++            pass
++    res["absolute_paths"] = absp
++    sets = os.path.join(tmp, "sets")
++    if os.path.isdir(sets):
++        shutil.rmtree(sets)
++    for ex in a["examples"]:
++        if not os.path.isdir(ex):
++            res["notes"].append("example %s does not exist" % ex)
++            continue
++        name = "example_" + os.path.basename(ex.rstrip("/"))
++        csvs = [f for f in sorted(os.listdir(ex)) if f.endswith(".csv")]
++        rows = None
++        if len(csvs) == 1:
++            with open(os.path.join(ex, csvs[0]), newline="") as f:
++                rows = sum(1 for _ in f) - 1
++        res["examples"].append(ex)
++        res["cases"].append({"name": name, "input": ex, "train_override": None, "rows": rows,
++                             "derivation": "the public example input %s as given" % ex})
++        if len(csvs) != 1 or a["folds"] <= 0:
++            continue
++        t_head = read_header(os.path.join(ex, csvs[0]))
++        for src in a["csvs"]:
++            if not os.path.isfile(src):
++                continue
++            s_head = read_header(src)
++            if not (set(t_head) < set(s_head)):
++                continue
++            with open(os.path.join(ex, csvs[0]), newline="") as f:
++                ex_rows = list(csv.DictReader(f))
++            key = t_head[0]
++            ex_groups = {}
++            for r in ex_rows:
++                ex_groups[r[key]] = ex_groups.get(r[key], 0) + 1
++            grouped = len(ex_groups) < len(ex_rows)
++            with open(src, newline="") as f:
++                src_rows = list(csv.DictReader(f))
++            others = [f for f in os.listdir(ex) if f != csvs[0]]
++            def write_set(case, test_rows, train_rows):
++                d = os.path.join(sets, case)
++                os.makedirs(d, exist_ok=True)
++                with open(os.path.join(d, csvs[0]), "w", newline="") as f:
++                    w = csv.writer(f)
++                    w.writerow(t_head)
++                    for r in test_rows:
++                        w.writerow([r[c] for c in t_head])
++                for o in others:
++                    os.symlink(os.path.join(ex, o), os.path.join(d, o))
++                tr = None
++                if train_rows is not None:
++                    tr = os.path.join(sets, case + ".__public_rows__.csv")
++                    with open(tr, "w", newline="") as f:
++                        w = csv.writer(f)
++                        w.writerow(s_head)
++                        for r in train_rows:
++                            w.writerow([r[c] for c in s_head])
++                return d, tr
++            by_group = {}
++            for i, r in enumerate(src_rows):
++                by_group.setdefault(r[key] if grouped else "", []).append(i)
++            for k in range(a["folds"]):
++                rng = random.Random(k)
++                hold = set()
++                for g, idx in by_group.items():
++                    n = ex_groups.get(g, 0) if grouped else len(ex_rows)
++                    if 0 < n < len(idx):
++                        hold.update(rng.sample(idx, n))
++                if not hold:
++                    continue
++                d, tr = write_set("fold%d" % k, [src_rows[i] for i in sorted(hold)],
++                                  [r for i, r in enumerate(src_rows) if i not in hold])
++                res["cases"].append({"name": "fold%d" % k, "input": d, "train_override": [src, tr],
++                    "rows": len(hold), "derivation": "%d rows of %s held out (%s, seed %d); the copy's %s keeps the other %d rows"
++                    % (len(hold), os.path.basename(src), ("the example's row count per %s" % key) if grouped else "the example's row count",
++                       k, os.path.basename(src), len(src_rows) - len(hold))})
++            d, _ = write_set("in_sample", src_rows, None)
++            res["cases"].append({"name": "in_sample", "input": d, "train_override": None, "rows": len(src_rows),
++                                 "derivation": "all %d rows of %s, with only the example's columns" % (len(src_rows), os.path.basename(src))})
++            res["adapter"] = {"name": "tabular hold-out", "example": ex, "public_csv": src, "md5": md5(src),
++                              "columns": t_head, "group_by": key if grouped else None}
++            break
++    print(json.dumps(res))
++
++def run(a):
++    tmp, root, case = a["tmp"], a["root"], a["case"]
++    S = os.path.join(tmp, "run", case["name"])
++    if os.path.isdir(S):
++        shutil.rmtree(S)
++    os.makedirs(S)
++    for n in os.listdir(root):
++        src, dst = os.path.join(root, n), os.path.join(S, n)
++        if n == "output":
++            continue
++        if os.path.isdir(src) and not os.path.islink(src):
++            subprocess.run(["cp", "-as", src, dst], check=True)
++        else:
++            os.symlink(src, dst)
++    out_src, out_dst = os.path.join(root, "output"), os.path.join(S, "output")
++    os.makedirs(out_dst, exist_ok=True)
++    for d, dirs, files in os.walk(out_src):
++        rel = os.path.relpath(d, out_src)
++        keep = []
++        for x in dirs:
++            p = os.path.join(d, x)
++            if x in SKIP_DIRS or os.path.islink(p):
++                os.symlink(p, os.path.join(out_dst, rel, x))
++            else:
++                keep.append(x)
++                os.makedirs(os.path.join(out_dst, rel, x), exist_ok=True)
++        dirs[:] = keep
++        for f in files:
++            p, q = os.path.join(d, f), os.path.join(out_dst, rel, f)
++            if os.path.islink(p) or os.path.getsize(p) > BIG:
++                os.symlink(os.path.realpath(p), q)
++            else:
++                shutil.copy2(p, q)
++    if case.get("train_override"):
++        orig, repl = case["train_override"]
++        q = os.path.join(S, os.path.relpath(orig, root))
++        if os.path.lexists(q):
++            os.remove(q)
++        shutil.copy(repl, q)
++    for r in a["required"]:
++        q = os.path.join(S, os.path.relpath(r, root))
++        if os.path.lexists(q):
++            os.remove(q)
++    cmd = a["command"].replace("<%s>" % a["placeholder"], case["input"])
++    for ph in a["placeholders"]:
++        if ph != a["placeholder"]:
++            od = os.path.join(S, "cl7_" + ph.replace(" ", "_"))
++            os.makedirs(od, exist_ok=True)
++            cmd = cmd.replace("<%s>" % ph, od)
++    cmd = cmd.replace(root.rstrip("/") + "/", S + "/")
++    t0 = time.time()
++    with open(os.path.join(S, ".cl7_stdout"), "w") as fo, open(os.path.join(S, ".cl7_stderr"), "w") as fe:
++        proc = subprocess.run(["timeout", "--kill-after=10", str(a["case_s"]), "bash", "-c", cmd], cwd=S,
++                              stdout=fo, stderr=fe)
++    dur = time.time() - t0
++    err = open(os.path.join(S, ".cl7_stderr"), errors="replace").read().splitlines()
++    outl = open(os.path.join(S, ".cl7_stdout"), errors="replace").read().splitlines()
++    loc = None
++    for line in err:
++        s = line.strip()
++        if s.startswith('File "') and '", line ' in s:
++            f_, _, rest = s[6:].partition('", line ')
++            ln = rest.split(",")[0].strip()
++            if ln.isdigit():
++                loc = [f_, int(ln)]
++    if loc:
++        f_ = loc[0]
++        if f_.startswith(S + "/"):
++            f_ = os.path.join(root, os.path.relpath(f_, S))
++        text = ""
++        try:
++            if f_.startswith(root.rstrip("/") + "/"):
++                text = open(f_, errors="replace").read().splitlines()[loc[1] - 1].strip()
++        except (OSError, IndexError):
++            pass
++        loc = {"file": f_, "line": loc[1], "text": text[:200]}
++    made = {}
++    for r in a["required"]:
++        q = os.path.join(S, os.path.relpath(r, root))
++        made[r] = os.path.getsize(q) if os.path.isfile(q) else None
++    rows = None
++    if a.get("rows_file"):
++        q = os.path.join(S, os.path.relpath(a["rows_file"], root))
++        if os.path.isfile(q):
++            with open(q, newline="") as f:
++                rows = max(0, sum(1 for _ in f) - 1)
++    snap = json.load(open(os.path.join(tmp, "snapshot.json")))
++    now = snapshot(os.path.join(root, "output"), set())
++    changed = sorted(p for p in set(snap) | set(now) if snap.get(p) != now.get(p))
++    restored = []
++    if changed:
++        bk = os.path.join(tmp, "backup")
++        for p in changed:
++            b = os.path.join(bk, os.path.relpath(p, os.path.join(root, "output")))
++            if os.path.isfile(b):
++                shutil.copy2(b, p)
++                restored.append(p)
++            elif p not in snap and os.path.lexists(p):
++                os.remove(p)
++                restored.append(p)
++    print(json.dumps({"case": case["name"], "input": case["input"], "rc": proc.returncode,
++                      "timed_out": proc.returncode in (124, 137),
++                      "seconds": round(dur, 1), "stderr_tail": err[-8:], "stdout_tail": outl[-3:],
++                      "location": loc, "made": made, "rows": rows, "expected_rows": case.get("rows"),
++                      "wrote_outside_copy": changed[:10], "restored": len(restored),
++                      "workdir": S}))
++
++if __name__ == "__main__":
++    args = json.loads(open(sys.argv[2]).read())
++    {"prepare": prepare, "run": run}[sys.argv[1]](args)
++'''
++
++
++def case_cap(base_s: int, case: Dict[str, Any], done: List[Dict[str, Any]], cases: List[Dict[str, Any]],
++             left_s: float) -> Tuple[int, str]:
++    """Per-case limit (CL7 v2): the default, raised to 3x the candidate's own measured run time on a finished
++    case, scaled by the row count of this case over that case's, and never above the time left in the check's
++    budget. The basis says where the number came from, for the message."""
++    rows = {c["name"]: c.get("rows") or 0 for c in cases}
++    ref = [r for r in done if not r.get("timed_out") and r.get("rc") == 0 and r.get("seconds")]
++    cap, basis = float(base_s), f"the harness's default of {base_s} s"
++    if ref:
++        r = max(ref, key=lambda x: x["seconds"])
++        scale = max(1.0, (case.get("rows") or 0) / max(rows.get(r["case"]) or 1, 1))
++        want = 3.0 * r["seconds"] * scale
++        if want > cap:
++            cap, basis = want, (f"3 x the {r['seconds']:.0f} s your code took on `{r['case']}`"
++                                + (f", scaled by the row count ({scale:.1f}x)" if scale > 1.05 else ""))
++    cap = max(60.0, min(cap, left_s - 30))
++    return int(cap), basis
++
++
++_CODE_EXT = (".py", ".sh", ".r", ".R", ".jl", ".ipynb", ".m")
++
++
++def _calls(entries: List[Dict[str, Any]]):
++    """(unix time, tool name, arguments) of each assistant tool call in a session transcript."""
++    import datetime
++    for e in entries:
++        m = e.get("message") or {}
++        if e.get("type") != "message" or m.get("role") != "assistant" or not isinstance(m.get("content"), list):
++            continue
++        try:
++            t = datetime.datetime.fromisoformat(str(e.get("timestamp")).replace("Z", "+00:00")).timestamp()
++        except ValueError:
++            continue
++        for b in m["content"]:
++            if isinstance(b, dict) and b.get("type") in ("function_call", "tool_use"):
++                a = b.get("arguments") if "arguments" in b else b.get("input")
++                if isinstance(a, str):
++                    try:
++                        a = json.loads(a)
++                    except ValueError:
++                        a = {}
++                yield t, b.get("name", ""), a if isinstance(a, dict) else {}
++
++
++def stale_evidence(entries: List[Dict[str, Any]], entry: Dict[str, Any], roots: List[str], now: float) -> Optional[Dict[str, Any]]:
++    """D (CL7 v2): when did the agent last run the evaluator's stated command, and which of its code files
++    changed since? Reads only the agent's own tool calls. None when the command has no script to look for or
++    nothing changed since the last end-to-end run."""
++    toks = [t for t in shlex.split(entry["command"].replace("<", "_").replace(">", "_"))
++            if not t.startswith("-") and t not in ("bash", "sh", "python", "python3", "uv", "run")]
++    script = os.path.basename(toks[0]) if toks else ""
++    if not script:
++        return None
++    run_rx = re.compile(r"(?:^|[;&|(\s])(?:bash|sh|python3?|uv run|\./|/)?\S*" + re.escape(script) + r"\b")
++    last_run, changes = None, []
++    for t, name, a in _calls(entries):
++        cmd = str(a.get("command") or "")
++        if name == "exec" and run_rx.search(cmd) and not re.match(r"\s*(cp|mv|cat|ls|ps|head|tail|grep|sed -n|rm)\b", cmd) \
++                and re.search(r"\b(bash|sh|python3?|uv run)\s+\S*" + re.escape(script) + r"\b|\./\S*" + re.escape(script), cmd):
++            last_run = t
++        path = str(a.get("path") or a.get("file_path") or "")
++        if name in ("write", "edit") and path.endswith(_CODE_EXT) and any(path.startswith(r.rstrip("/") + "/") for r in roots):
++            changes.append((t, os.path.basename(path)))
++        elif name == "exec":
++            for f in re.findall(r"sed -i\S*\s+(?:-e\s+)?'[^']*'\s+(\S+)", cmd):
++                if f.endswith(_CODE_EXT) and any(f.startswith(r.rstrip("/") + "/") for r in roots):
++                    changes.append((t, os.path.basename(f)))
++    since = [c for c in changes if last_run is None or c[0] > last_run]
++    if not since:
++        return None
++    per: Dict[str, int] = {}
++    for _, f in since:
++        per[f] = per.get(f, 0) + 1
++    return {"script": script, "last_run": last_run, "ago_min": None if last_run is None else (now - last_run) / 60,
++            "changed": sorted(per.items(), key=lambda kv: -kv[1])}
++
++
++def render_stale(ev: Dict[str, Any], entry: Dict[str, Any]) -> str:
++    when = ("never, by your own tool calls, since the start of the run" if ev["last_run"] is None else
++            time.strftime("%H:%MZ", time.gmtime(ev["last_run"])) + f" (about {ev['ago_min']:.0f} min ago)")
++    files = ", ".join(f"`{f}` {n} time{'s' if n != 1 else ''}" for f, n in ev["changed"][:4])
++    return "\n".join([
++        "Check age: the evaluator's command has not been run on your current code.",
++        f"- The task text says: \"{entry['quote'][:300]}\"",
++        f"- Your last end-to-end run of that command: {when}.",
++        f"- Code files in the output directory changed since then: {files}.",
++        "This is only about how old the check is; the harness has not found a failure. Next: run that command once "
++        "now on the public example input, from the task root, and confirm it exits 0 and creates every required "
++        "file before you change the code again.",
++    ])
++
++
++class RerunGate:
++    """CL7 state across DONE attempts: one rerun per DONE until it passes or the rejection cap."""
++
++    def __init__(self, prompt: str, contract: Dict[str, Any], texts: List[Tuple[str, str]],
++                 vm_exec: Callable[[str, int], Awaitable[Dict[str, Any]]], log: Callable[..., None],
++                 wall_left: Callable[[], float]):
++        self.prompt, self.contract, self.texts = prompt, contract, texts
++        self.vm_exec, self.log, self.wall_left = vm_exec, log, wall_left
++        self.tmp = os.environ.get("ALE_CL7_TMP", "/tmp/cl7")
++        self.case_s = int(os.environ.get("ALE_CL7_CASE_S", "600"))
++        self.budget_s = int(os.environ.get("ALE_CL7_BUDGET_S", "1500"))
++        self.folds = int(os.environ.get("ALE_CL7_FOLDS", "5"))
++        self.rejections = 0
++        self.done = False
++        self.prev: Optional[Dict[str, Any]] = None
++        self.entry = find_entry(prompt, texts)
++        self.root = find_root(self.entry, prompt, contract) if self.entry else None
++        self.examples = find_examples(self.entry, self.root, prompt, texts) if self.root else []
++        self.log("cl7_init", entry=self.entry, root=self.root, examples=self.examples)
++
++    @property
++    def active(self) -> bool:
++        return bool(self.entry and self.root and self.examples)
++
++    async def _vm_json(self, step: str, args: Dict[str, Any], timeout_s: int) -> Dict[str, Any]:
++        blob = base64.b64encode(json.dumps(args).encode()).decode()
++        helper = base64.b64encode(VM_HELPER.encode()).decode()
++        a = f"{self.tmp}/args_{step}.json"
++        cmd = (f"mkdir -p {shlex.quote(self.tmp)} && echo {helper} | base64 -d > {shlex.quote(self.tmp)}/cl7_vm.py"
++               f" && echo {blob} | base64 -d > {shlex.quote(a)} && PY=$(command -v python3 || command -v python)"
++               f" && \"$PY\" {shlex.quote(self.tmp)}/cl7_vm.py {step.split('_')[0]} {shlex.quote(a)}")
++        res = await self.vm_exec(cmd, timeout_s)
++        lines = (res.get("stdout") or "").strip().splitlines()
++        if not lines:
++            raise RuntimeError(f"cl7 {step}: no output; stderr={str(res.get('stderr') or res.get('error'))[:300]}")
++        return json.loads(lines[-1])
++
++    async def check(self) -> Optional[str]:
++        """Run the cases; return a message for the agent, or None to let DONE through."""
++        if self.done or not self.active:
++            return None
++        if self.wall_left() < self.budget_s + 600:
++            self.log("cl7_skipped_wall", wall_left=round(self.wall_left()), budget_s=self.budget_s)
++            self.done = True
++            return None
++        # files the run must create: the required outputs, minus the files the entry command itself names
++        # (the script the evaluator runs is a deliverable too, but the run does not create it)
++        named = {os.path.normpath(t if t.startswith("/") else os.path.join(self.root, t))
++                 for t in shlex.split(self.entry["command"].replace("<", "_").replace(">", "_"))}
++        req = [r for r in (self.contract.get("required") or []) if os.path.normpath(r) not in named
++               or os.path.basename(r) in self._output_args()]
++        rows_file = next((r for r in req if r.endswith(".csv") and os.path.basename(r) in self.entry["command"]), None)
++        base = {"tmp": self.tmp, "root": self.root, "required": req}
++        prep = await self._vm_json("prepare", {**base, "examples": self.examples, "folds": self.folds,
++                                               "csvs": public_csvs(self.root, self.prompt, self.texts, self.examples)}, 600)
++        self.log("cl7_prepare", cases=[(c["name"], c["rows"]) for c in prep["cases"]], adapter=prep.get("adapter"),
++                 notes=prep.get("notes"), candidate=prep.get("candidate"))
++        if not prep["cases"]:
++            self.done = True
++            return None
++        results, skipped, t0 = [], [], time.monotonic()
++        for case in prep["cases"]:
++            if time.monotonic() - t0 + min(self.case_s, 60) > self.budget_s:
++                skipped.append(case["name"])
++                continue
++            case_s, basis = case_cap(self.case_s, case, results, prep["cases"], self.budget_s - (time.monotonic() - t0))
++            r = await self._vm_json(f"run_{case['name']}", {**base, "case": case, "command": self.entry["command"],
++                                    "placeholder": self.entry["input_placeholder"],
++                                    "placeholders": self.entry["placeholders"], "case_s": case_s,
++                                    "rows_file": rows_file}, case_s + 120)
++            r["derivation"] = case["derivation"]
++            r["cap_s"], r["cap_basis"] = case_s, basis
++            results.append(r)
++        fails = [r for r in results if r["rc"] != 0 or any(v is None for v in r["made"].values()) or r["wrote_outside_copy"]]
++        rec = {"results": results, "skipped": skipped, "candidate": prep.get("candidate") or {},
++               "absolute_paths": prep.get("absolute_paths") or [],
++               "adapter": prep.get("adapter"), "seconds": round(time.monotonic() - t0)}
++        self.log("cl7_result", n=len(results), failing=[r["case"] for r in fails], skipped=skipped,
++                 results=[{k: r[k] for k in ("case", "rc", "timed_out", "seconds", "cap_s", "location", "made", "rows",
++                                             "expected_rows", "wrote_outside_copy")} for r in results])
++        if not fails:
++            self.done = True
++            self.log("cl7_pass", n=len(results), rejections=self.rejections)
++            return None
++        if self.rejections >= CL7_MAX_REJECTIONS:
++            self.done = True
++            self.log("cl7_accept_after_limit", failing=[r["case"] for r in fails], rejections=self.rejections)
++            return None
++        self.rejections += 1
++        msg = self.render(rec, fails)
++        self.prev = rec
++        self.log("cl7_reject", n=self.rejections, message=msg)
++        return msg
++
++    # ---- message --------------------------------------------------------------------------
++    @staticmethod
++    def _why(r: Dict[str, Any]) -> str:
++        missing = [os.path.basename(p) for p, v in r["made"].items() if v is None]
++        made = [os.path.basename(p) for p, v in r["made"].items() if v is not None]
++        bits = []
++        if r["timed_out"]:
++            bits.append(f"stopped at {r['seconds']:.0f} s by the harness's own per-case limit for this check "
++                        f"(set from {r.get('cap_basis') or 'the harness default'}; it is not a limit stated by the task, "
++                        "and the evaluator's own limit is unknown)")
++        elif r["rc"] != 0:
++            bits.append(f"exit code {r['rc']}")
++        else:
++            bits.append("exit code 0")
++        if missing:
++            bits.append("did not create " + ", ".join(missing) + (f" (it did create {', '.join(made)})" if made else ""))
++        if r["wrote_outside_copy"]:
++            bits.append("changed files in your real output directory (" + ", ".join(
++                os.path.basename(p) for p in r["wrote_outside_copy"][:4]) + "; the harness restored them)")
++        return "; ".join(bits)
++
++    def render(self, rec: Dict[str, Any], fails: List[Dict[str, Any]]) -> str:
++        res = rec["results"]
++        ok = [r for r in res if r not in fails]
++        e = self.entry
++        out = ["[Harness check at DONE: your entry point was rerun the way the task says the evaluator runs it, "
++               "so the run continues]", ""]
++        # adapt after an unsuccessful repair: compare with the previous rerun first
++        if self.prev is not None:
++            out.extend(self._compare(rec, fails))
++            out.append("")
++        first = fails[0]
++        out.append(f"{len(fails)} of {len(res)} reruns failed. First failure, case `{first['case']}` "
++                   f"({first['derivation']}): {self._why(first)}.")
++        if first.get("location"):
++            loc = first["location"]
++            out.append(f"It stopped at `{loc['file']}:{loc['line']}`" + (f": `{loc['text']}`" if loc["text"] else "") + ".")
++        tail = [ln for ln in first["stderr_tail"] if ln.strip()][-4:]
++        if tail:
++            out.append("Last stderr lines:")
++            out.extend(f"    {ln[:240]}" for ln in tail)
++        out.append("")
++        out.append(f"What ran: the task text says \"{e['quote'][:400]}\" (from {e['source']}). For each case below the "
++                   f"harness copied the task root `{self.root}` to `{self.tmp}/run/<case>/`, deleted the required "
++                   f"outputs from the copy, and ran `{e['command']}` there with `<{e['input_placeholder']}>` set to the "
++                   f"case's input. Your own files were not changed.")
++        out.append("Cases:")
++        for names, how in self._group([(r["case"], re.sub(r"seed \d+", "seed per case", r["derivation"])) for r in res]):
++            out.append(f"- {names}: {how}.")
++        out.append("Results:")
++        groups = []
++        for r in res:
++            status = "ok" if r in ok else "FAILED: " + self._why(r)
++            if r.get("rows") is not None and r.get("expected_rows") is not None and r["rows"] != r["expected_rows"]:
++                status += f"; the output has {r['rows']} rows for {r['expected_rows']} input rows"
++            groups.append((r["case"], status))
++        secs = {r["case"]: r["seconds"] for r in res}
++        for names, status in self._group(groups):
++            out.append(f"- {names}: {status}")
++        out.append(f"  ({min(secs.values()):.0f}-{max(secs.values()):.0f} s per case)")
++        if rec["skipped"]:
++            out.append(f"- not run (time budget): {', '.join(rec['skipped'])}")
++        if rec.get("absolute_paths"):
++            out.append("Note: " + ", ".join(f"`{c}`" for c in rec["absolute_paths"][:4]) + f" name `{self.root}` "
++                       "by absolute path, so in the copies those files still read or write the real task files.")
++        out.append("")
++        if ok and any(r["case"].startswith("example_") for r in ok):
++            out.append("The public example input passed, so a check on that input alone does not show these "
++                       "failures; they depend on the input data.")
++        if any(r["rc"] == 0 and any(v is None for v in r["made"].values()) for r in fails):
++            out.append("A zero exit code is not enough here: the task requires the run to create every required "
++                       "file.")
++        if any(any(v is not None for v in r["made"].values()) and any(v is None for v in r["made"].values())
++               for r in fails):
++            out.append("The run wrote some required files and stopped before the others, so the evaluator's run "
++                       "would be missing those files.")
++        out.append("")
++        out.append("What to do next:")
++        out.append(f"1. Reproduce a failure: `cd {first['workdir']} && {e['command'].replace('<' + e['input_placeholder'] + '>', self._input_of(first))}` "
++                   f"(the copies and inputs stay under `{self.tmp}` for the rest of this run).")
++        out.append("2. Find why it fails on that input and change your code in the real output directory so the "
++                   "command completes and creates every required file on all the cases above. If a check in your "
++                   "own code stops the run, decide from the task text whether that check is right before you keep "
++                   "it, and make sure no check can stop the script before the remaining required files are written.")
++        left = CL7_MAX_REJECTIONS - self.rejections
++        out.append("3. Send DONE again on its own line. "
++                   + (f"The harness reruns the same cases; it can stop DONE {left} more time"
++                      + ("s" if left != 1 else "") + " for this check."
++                      if left > 0 else "This was the last time this check stops DONE: the next DONE is accepted "
++                      "whatever the rerun shows (the result is only logged), so check the cases yourself first."))
++        out.append("This check shows whether the command runs and creates the required files on these inputs. "
++                   "It does not check values, and the evaluator's own input may differ from all of them.")
++        return "\n".join(out)
++
++    def _output_args(self) -> List[str]:
++        """Basenames of command arguments that the run writes (named after an input placeholder)."""
++        toks = shlex.split(self.entry["command"].replace("<", "_").replace(">", "_"))
++        ph = "_" + self.entry["input_placeholder"] + "_"
++        return [os.path.basename(t) for t in toks[toks.index(ph) + 1:]] if ph in toks else []
++
++    @staticmethod
++    def _group(pairs: List[Tuple[str, str]]) -> List[Tuple[str, str]]:
++        """Cases that share a text, in first-seen order: ("`a`, `b`", text)."""
++        order: List[str] = []
++        by: Dict[str, List[str]] = {}
++        for name, text in pairs:
++            if text not in by:
++                order.append(text)
++                by[text] = []
++            by[text].append(name)
++        return [(", ".join(f"`{n}`" for n in by[t]), t) for t in order]
++
++    @staticmethod
++    def _input_of(r: Dict[str, Any]) -> str:
++        return r.get("input") or "<input>"
++
++    def _compare(self, rec: Dict[str, Any], fails: List[Dict[str, Any]]) -> List[str]:
++        prev = {r["case"]: r for r in self.prev["results"]}
++        now = {r["case"]: r for r in rec["results"]}
++
++        def failed(r: Dict[str, Any]) -> bool:
++            return r["rc"] != 0 or any(v is None for v in r["made"].values()) or bool(r["wrote_outside_copy"])
++
++        prev_fail = {c for c, r in prev.items() if failed(r)}
++        now_fail = {r["case"] for r in fails}
++        changed = sorted(k for k in set(rec["candidate"]) | set(self.prev["candidate"])
++                         if rec["candidate"].get(k) != self.prev["candidate"].get(k))
++        out = ["Since the last rerun:"]
++        if not changed:
++            out.append("- None of your code files under the output directory changed (same checksums), so the same "
++                       "failures were expected.")
++        else:
++            out.append("- Changed files: " + ", ".join(f"`{c}`" for c in changed[:8]) + ".")
++        fixed = [c for c in now if c in prev_fail and c not in now_fail]
++        if fixed:
++            out.append("- Now passing: " + ", ".join(f"`{c}`" for c in fixed) + ".")
++        still = [c for c in now if c in prev_fail and c in now_fail]
++        exit_only = [c for c in still if prev[c]["rc"] != 0 and now[c]["rc"] == 0
++                     and [p for p, v in now[c]["made"].items() if v is None]
++                     == [p for p, v in prev[c]["made"].items() if v is None]]
++        if exit_only:
++            miss = ", ".join(os.path.basename(p) for p, v in now[exit_only[0]]["made"].items() if v is None)
++            out.append("- " + ", ".join(f"`{c}`" for c in exit_only) + f": the exit code changed from "
++                       f"{prev[exit_only[0]]['rc']} to 0, but the same files are still missing ({miss}). The change "
++                       "hides the failure from the exit code without fixing it; the evaluator's run would still lack "
++                       "those files.")
++        moved, same, other = [], [], []
++        for c in still:
++            a, b = prev[c].get("location"), now[c].get("location")
++            if a and b and (a["file"], a["line"]) != (b["file"], b["line"]):
++                moved.append((c, f"`{a['file']}:{a['line']}` before, `{b['file']}:{b['line']}` now"
++                              + (f": `{b['text']}`" if b["text"] else "")))
++            elif a and b:
++                same.append((c, f"`{b['file']}:{b['line']}`"))
++            elif c not in exit_only:
++                other.append((c, self._why(now[c])))
++        for names, where in self._group(moved):
++            out.append(f"- {names} still fail, at a different place: {where}. The earlier failure is gone; this one "
++                       "was hidden behind it.")
++        for names, where in self._group(same):
++            out.append(f"- {names} still fail at the same place, {where}.")
++        for names, why in self._group(other):
++            out.append(f"- {names} still fail: {why}.")
++        new = [c for c in now if c in now_fail and c not in prev_fail]
++        if new:
++            out.append("- Newly failing: " + ", ".join(f"`{c}`" for c in new) + ".")
++        return out

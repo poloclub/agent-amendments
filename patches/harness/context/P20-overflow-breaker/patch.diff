@@ -1,0 +1,306 @@
+diff --git a/ale_run/agents/ale_claw/harness/agent_loop.py b/ale_run/agents/ale_claw/harness/agent_loop.py
+index 735bc13..fcb26f3 100644
+--- a/ale_run/agents/ale_claw/harness/agent_loop.py
++++ b/ale_run/agents/ale_claw/harness/agent_loop.py
+@@ -31,6 +31,7 @@ from __future__ import annotations
+ import asyncio
+ import inspect
+ import json
++import os
+ from typing import Any, AsyncGenerator, Callable, Dict, List, Optional
+ 
+ from agent.agent import ComputerAgent, assert_callable_with, get_json, get_output_call_ids
+@@ -169,6 +170,10 @@ class OpenClawComputerAgent(ComputerAgent):
+         self.summary_model = summary_model
+         self.max_compactions = max_compactions
+         self._compaction_count = 0
++        # P20 (ALE_P20=1): make reactive compaction converge under the real window.
++        if os.environ.get("ALE_P20") == "1":
++            from .context.p20_overflow import P20State
++            self._p20 = P20State()
+         self._cl_gate = None  # CL3 ContractGate, set by the deployer when ALE_CL3=1
+         self._on_compaction = on_compaction
+         # Thinking config for per-call-site params
+@@ -185,6 +190,8 @@ class OpenClawComputerAgent(ComputerAgent):
+         # Empty / None disables the re-injection.
+         self._context_files: List[ContextFile] = list(context_files or [])
+ 
++    _p20 = None  # P20 state, set in __init__ when ALE_P20=1
++
+     @property
+     def compaction_count(self) -> int:
+         """Number of compactions performed so far in this run."""
+@@ -272,6 +279,8 @@ class OpenClawComputerAgent(ComputerAgent):
+                         is_context_overflow_error(str(e))
+                         and self._compaction_count < self.max_compactions
+                     ):
++                        if self._p20 is not None:
++                            self._p20.note_overflow(str(e), preprocessed, self.overflow_cb.context_window)
+                         self.overflow_cb.force_compaction()
+                         print(f"[ContextOverflow] API rejected — reactive compaction: {e}")
+                         await self._compact_in_place(items, new_items)
+@@ -281,6 +290,8 @@ class OpenClawComputerAgent(ComputerAgent):
+                     raise
+ 
+                 result = get_json(result)
++                if self._p20 is not None:
++                    self._p20.note_success()
+                 usage = result.get("usage") or {}
+                 self.session_mgr.update_step_count(turns + 1)
+                 self.session_mgr.update_tokens(
+@@ -1018,10 +1029,17 @@ class OpenClawComputerAgent(ComputerAgent):
+ 
+         # Extract messages from transcript and run compaction pipeline
+         all_messages = _extract_messages_for_compaction(self.session_mgr)
++        p20_window = self.overflow_cb.context_window
++        p20_kwargs: Dict[str, Any] = {}
++        if self._p20 is not None and self._p20.level:
++            p20_window = self._p20.compaction_window(p20_window)
++            p20_kwargs["recent_turns_preserve"] = 1
++            print(f"[P20] compaction window {p20_window} (estimated tokens), preserving 1 recent turn")
+         compaction_result = await compact_messages(
+             all_messages,
+             self.summary_model,
+-            self.overflow_cb.context_window,
++            p20_window,
++            **p20_kwargs,
+             instructions_tokens=len(self.instructions or "") // 4,
+             thinking_params=merge_helper_generation_kwargs(
+                 getattr(self, "_helper_generation_kwargs", {}),
+@@ -1054,6 +1072,16 @@ class OpenClawComputerAgent(ComputerAgent):
+ 
+         # Rebuild items from compacted state
+         kept_messages = all_messages[compaction_result.first_kept_message_index:]
++        if self._p20 is not None and self._p20.level:
++            from .context.p20_overflow import finalize_notes, fit_kept, save_originals
++            kept_messages, p20_cuts = fit_kept(kept_messages, p20_window // 2)
++            if p20_cuts:
++                iface = getattr(getattr(self.computer_handler, "cua_computer", None), "interface", None)
++                saved = await save_originals(iface, p20_cuts)
++                finalize_notes(
++                    kept_messages, p20_cuts, saved, self._p20.limit or self.overflow_cb.context_window
++                )
++                print(f"[P20] shortened {len(p20_cuts)} tool output(s); full copies: {saved}")
+         canonical_messages = self._build_compacted_items(
+             compaction_result.summary, kept_messages
+         )
+diff --git a/ale_run/agents/ale_claw/harness/context/p20_overflow.py b/ale_run/agents/ale_claw/harness/context/p20_overflow.py
+new file mode 100644
+index 0000000..f50b5a3
+--- /dev/null
++++ b/ale_run/agents/ale_claw/harness/context/p20_overflow.py
+@@ -0,0 +1,214 @@
++"""P20 (ALE_P20=1): make reactive compaction converge under the model's real window."""
++from __future__ import annotations
++
++import copy
++import json
++import re
++from typing import Any
++
++from .token_estimation import estimate_messages_tokens
++
++P20_MAX_LEVEL = 4
++P20_HEADROOM = 0.85
++P20_MIN_KEEP_CHARS = 2000
++
++_LIMIT_RE = re.compile(r"maximum context length is (\d+)")
++_SPLIT_RE = re.compile(r"(\d+) in the messages, (\d+) in the completion")
++_REQ_RE = re.compile(r"(?:you requested|your request has) (\d+)(?: input)? tokens")
++
++P20_SAVE_DIR = "/tmp/ale_p20"
++P20_SLICE_BYTES = 20000
++_NOTE_RESERVE = "#" * 1100  # stands in for the note while sizing the cut
++
++_NOTE_HEAD = (
++    "[ALE harness P20: this tool output was shortened. Removed: {span} "
++    "({removed} of {total} characters) of the output of {call}. Why: the conversation "
++    "exceeded the model's {limit}-token context window even after compaction, so the "
++    "middle was cut; the first {kept} and last {kept} characters are shown around this note. "
++)
++P20_NOTE_SAVED = _NOTE_HEAD + (
++    "The complete tool result, exactly as this conversation held it, is saved in the VM at {path}.{prior} "
++    "To read the removed part "
++    "in pieces, run for example: tail -c +{b1} {path} | head -c {slice} (the next "
++    "{slice} bytes of the removed part; {nbytes} bytes were removed in all){line_hint}. "
++    "Do not print the whole file at once: it would overflow the context window again.]"
++)
++_PRIOR_CAP = (
++    " That result already carried {n} '[... output truncated ...]' marker(s) from the tool's own "
++    "output cap ({omitted} characters dropped before this conversation saw them); those characters "
++    "are not in the file either. To see them, re-run the call with its output redirected to a file, "
++    "if the call is safe to repeat"
++)
++_PRIOR_RE = re.compile(r"\[\.\.\. output truncated: (\d+) chars omitted \.\.\.\]")
++_LINE_HINT = ", or sed -n '{a},{b}p' {path} (lines {a}-{b}, under {slice} bytes), or grep -n '<text you need>' {path}"
++_LONG_LINE_HINT = (
++    ". Its lines are too long to read by line number, so use byte slices, or "
++    "grep -ob '.\\{{0,200\\}}<text you need>.\\{{0,200\\}}' {path} to find a byte offset with 200 "
++    "characters around each match"
++)
++P20_NOTE_UNSAVED = _NOTE_HEAD + (
++    "The full output could not be saved in the VM ({reason}). If the call is safe to repeat, "
++    "re-run it with its output redirected to a file and read that file in pieces "
++    "(head -c, sed -n, grep -n); do not print it whole.]"
++)
++
++
++def parse_overflow(text: str) -> dict[str, int | None]:
++    """Window, prompt tokens and completion reserve from a provider length error."""
++    limit = _LIMIT_RE.search(text)
++    split = _SPLIT_RE.search(text)
++    req = _REQ_RE.search(text)
++    prompt = int(split.group(1)) if split else (int(req.group(1)) if req else None)
++    return {
++        "limit": int(limit.group(1)) if limit else None,
++        "prompt": prompt,
++        "completion": int(split.group(2)) if split else None,
++    }
++
++
++class P20State:
++    def __init__(self) -> None:
++        self.level = 0
++        self.scale = 1.0
++        self.limit: int | None = None
++
++    def note_overflow(self, error_text: str, sent: list[dict[str, Any]], window: int) -> None:
++        info = parse_overflow(error_text)
++        est = estimate_messages_tokens(sent) if sent else 0
++        self.level += 1
++        limit = info["limit"] or window
++        self.limit = limit - (info["completion"] or 0)
++        if info["prompt"] and est:
++            self.scale = max(self.scale, info["prompt"] / est, 1.0)
++        print(
++            f"[P20] context overflow #{self.level}: window={limit} prompt={info['prompt']} "
++            f"estimate={est} scale={self.scale:.2f}"
++        )
++        if self.level > P20_MAX_LEVEL:
++            raise RuntimeError(
++                f"P20: the request still exceeds the {limit}-token window after "
++                f"{P20_MAX_LEVEL} shrinking compactions; stopping instead of looping"
++            )
++
++    def note_success(self) -> None:
++        if self.level:
++            print(f"[P20] model call succeeded after {self.level} overflow compaction(s)")
++        self.level = 0
++
++    def compaction_window(self, window: int) -> int:
++        """Window, in estimated tokens, to hand to compact_messages."""
++        if not self.level:
++            return window
++        base = min(window, self.limit or window)
++        return max(int(base / self.scale * P20_HEADROOM / 2 ** (self.level - 1)), 8000)
++
++
++def _tool_strings(messages: list[dict[str, Any]]):
++    """(message index, block index) of each tool_result whose content is a string."""
++    for i, msg in enumerate(messages):
++        content = msg.get("content")
++        if msg.get("role") != "tool" or not isinstance(content, list):
++            continue
++        for j, block in enumerate(content):
++            if isinstance(block, dict) and block.get("type") == "tool_result" and isinstance(block.get("content"), str):
++                yield i, j
++
++
++def fit_kept(messages: list[dict[str, Any]], budget: int) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
++    """Shorten the largest tool outputs until the estimate fits budget.
++
++    Returns (messages, cuts). Each cut holds the position, the original text and the
++    characters kept at each end; finalize_notes() writes the agent-visible note.
++    """
++    if estimate_messages_tokens(messages) <= budget:
++        return messages, []
++    out = copy.deepcopy(messages)
++    original: dict[tuple[int, int], str] = {}
++    kept: dict[tuple[int, int], int] = {}  # chars kept at each end, per shortened output
++    while estimate_messages_tokens(out) > budget:
++        ends = {s: kept.get(s, len(out[s[0]]["content"][s[1]]["content"]) // 2) for s in _tool_strings(out)}
++        ends = {s: k for s, k in ends.items() if k > P20_MIN_KEEP_CHARS}
++        if not ends:
++            break
++        s = max(ends, key=ends.get)
++        i, j = s
++        text = original.setdefault(s, out[i]["content"][j]["content"])
++        k = kept[s] = max(P20_MIN_KEEP_CHARS, ends[s] // 2)
++        out[i]["content"][j]["content"] = text[:k] + "\n" + _NOTE_RESERVE + "\n" + text[-k:]
++    cuts = [
++        {"i": i, "j": j, "id": out[i]["content"][j].get("tool_use_id", ""), "text": text, "kept": kept[(i, j)]}
++        for (i, j), text in original.items()
++    ]
++    return out, cuts
++
++
++def _describe_call(messages: list[dict[str, Any]], call_id: str) -> str:
++    for msg in messages:
++        if msg.get("role") != "assistant" or not isinstance(msg.get("content"), list):
++            continue
++        for b in msg["content"]:
++            if isinstance(b, dict) and b.get("id") == call_id and b.get("type") in ("function_call", "tool_use"):
++                args = b.get("arguments") if b.get("type") == "function_call" else json.dumps(b.get("input"))
++                args = str(args)
++                return f"the {b.get('name') or 'tool'} call {args[:200]}{'…' if len(args) > 200 else ''}"
++    return f"an earlier tool call (id {call_id or 'unknown'})"
++
++
++async def save_originals(interface: Any, cuts: list[dict[str, Any]]) -> list[str]:
++    """Write each cut output, unchanged, into the VM. Returns a path or 'error: …' per cut."""
++    if interface is None:
++        return ["error: no VM file interface in this run"] * len(cuts)
++    try:
++        await interface.create_dir(P20_SAVE_DIR)
++    except Exception:
++        pass  # an existing directory is fine; a real failure shows up in write_bytes
++    results = []
++    for n, cut in enumerate(cuts):
++        name = re.sub(r"[^A-Za-z0-9_.-]", "_", cut["id"])[:60] or "output"
++        path = f"{P20_SAVE_DIR}/{name}-{n}.txt"
++        try:
++            await interface.write_bytes(path, cut["text"].encode("utf-8"))
++            results.append(path)
++        except Exception as e:
++            results.append(f"error: {type(e).__name__}: {str(e)[:150]}")
++    return results
++
++
++def _line_slice(text: str, first: int, last: int) -> int | None:
++    """Last line number from `first` whose lines fit in one byte slice, or None if line `first` alone doesn't."""
++    lines = text.split("\n")
++    used, end = 0, None
++    for n in range(first, last + 1):
++        used += len(lines[n - 1].encode("utf-8")) + 1
++        if used > P20_SLICE_BYTES:
++            break
++        end = n
++    return end
++
++
++def finalize_notes(messages: list[dict[str, Any]], cuts: list[dict[str, Any]], saved: list[str], limit: int) -> None:
++    """Replace each cut's placeholder with the note the agent reads, in place."""
++    for cut, where in zip(cuts, saved):
++        text, k = cut["text"], cut["kept"]
++        head, tail_start = text[:k], len(text) - k
++        l1, l2 = head.count("\n") + 1, text[:tail_start].count("\n") + 1
++        span = f"lines {l1}-{l2}" if l2 > l1 else f"characters {k + 1}-{tail_start} of line {l1}"
++        fields = dict(
++            span=span, removed=tail_start - k, total=len(text), kept=k, limit=limit,
++            call=_describe_call(messages, cut["id"]),
++        )
++        if where.startswith("error:"):
++            note = P20_NOTE_UNSAVED.format(reason=where[len("error: "):], **fields)
++        else:
++            end = _line_slice(text, l1, l2)
++            line_hint = (
++                _LINE_HINT.format(a=l1, b=end, path=where, slice=P20_SLICE_BYTES) if end
++                else _LONG_LINE_HINT.format(path=where)
++            )
++            caps = [int(n) for n in _PRIOR_RE.findall(text)]
++            prior = _PRIOR_CAP.format(n=len(caps), omitted=sum(caps)) + "." if caps else ""
++            note = P20_NOTE_SAVED.format(
++                path=where, b1=len(head.encode("utf-8")) + 1, slice=P20_SLICE_BYTES,
++                nbytes=len(text[k:tail_start].encode("utf-8")), line_hint=line_hint, prior=prior, **fields,
++            )
++        messages[cut["i"]]["content"][cut["j"]]["content"] = head + "\n" + note + "\n" + text[tail_start:]

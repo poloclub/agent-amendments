@@ -1,0 +1,14 @@
+# P+CL+B plus P15 (freeze at the wall), P19 (Octave Qt offscreen), P20 (overflow
+# breaker) and CL7 v2 (rerun the evaluator's stated entry command). Seed-1 pilot arm.
+defaults:
+  - full
+  - _self_
+name: newarm
+label: P+CL+B+P15+P19+P20+CL7
+stack: newarm
+description: P+CL+B with the four post-study candidates.
+env:
+  ALE_P15: "1"
+  ALE_P19: "1"
+  ALE_P20: "1"
+  ALE_CL7: "1"
