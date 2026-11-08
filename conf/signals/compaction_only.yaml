@@ -1,0 +1,4 @@
+# Compaction and the text-form tool-call follow-on only (fast).
+extractors:
+  - _target_: ale_amend.signals.compaction.CompactionSignal
+  - _target_: ale_amend.signals.text_tools.TextToolCallSignal
