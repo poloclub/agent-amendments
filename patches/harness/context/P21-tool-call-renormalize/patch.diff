@@ -1,0 +1,45 @@
+diff --git a/ale_run/agents/ale_claw/harness/canonical/canonical.py b/ale_run/agents/ale_claw/harness/canonical/canonical.py
+index f384cf8..6d9458b 100644
+--- a/ale_run/agents/ale_claw/harness/canonical/canonical.py
++++ b/ale_run/agents/ale_claw/harness/canonical/canonical.py
+@@ -28,6 +28,7 @@ Reference:
+ from __future__ import annotations
+ 
+ import json
++import os
+ from dataclasses import dataclass
+ from typing import Any, Literal
+ 
+@@ -200,6 +201,10 @@ def normalize_to_canonical(
+             role = msg.get("role", "user")
+             content = msg.get("content", "")
+             blocks = _normalize_content(content, role)
++            # P21 (ALE_P21=1): Anthropic-format tool results ride in user messages.
++            if (os.environ.get("ALE_P21") == "1" and role == "user" and blocks
++                    and all(b["type"] == "tool_result" for b in blocks)):
++                role = "tool"
+             canonical: CanonicalMessage = {"role": role, "content": blocks}
+             stop_reason = msg.get("stop_reason")
+             if stop_reason:
+@@ -392,6 +397,21 @@ def _normalize_content(
+                 actions=_normalize_actions(block),
+             ))
+ 
++        elif btype == "tool_use" and os.environ.get("ALE_P21") == "1":
++            # P21: an Anthropic-format call (a compaction rebuild) stays a structured call.
++            tool_input = block.get("input")
++            if block.get("name") == "computer" and isinstance(tool_input, dict) and "actions" in tool_input:
++                blocks.append(ComputerCallBlock(
++                    type="computer_call", id=block.get("id", ""), actions=tool_input["actions"],
++                ))
++            else:
++                blocks.append(FunctionCallBlock(
++                    type="function_call",
++                    id=block.get("id", ""),
++                    name=block.get("name", ""),
++                    arguments=tool_input if isinstance(tool_input, str) else json.dumps(tool_input or {}),
++                ))
++
+         elif btype == "tool_result":
+             tb = ToolResultBlock(
+                 type="tool_result",
