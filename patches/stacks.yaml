@@ -49,6 +49,7 @@ stacks:
       - G.ghidra_malware_config_extraction_01
       - G.newyear_keygen2
       - G.pcap_enterprise_triage_01
+      - G.recsys_cold_start_instance_1
       - G.yi_manuscript_translation_1
       - G.Analog_Active
       - G.chisel_verilog_alignment_seq_1
@@ -58,6 +59,7 @@ stacks:
       - G.ecg_rhythm_conduction_ptbxl
       - G.ecg_superclass_ptbxl
       - G.flusight_offline_hosp_forecast_2024_12_14
+      - G.healthcare_tcga_luad_survival_kras
       - G.microdicom_nih_cxr_reader_adjudication
       - G.nhanes_confounder_sensitivity_analysis
       - G.public_health_mask_mandate_ratio

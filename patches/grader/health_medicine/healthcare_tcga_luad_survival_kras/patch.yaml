@@ -1,0 +1,21 @@
+id: G.healthcare_tcga_luad_survival_kras
+title: Grader fixes for healthcare_tcga_luad_survival_kras
+family: grader
+category: health_medicine
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- health_medicine/healthcare_tcga_luad_survival_kras
+diffs:
+  default: patch.diff
+fixes:
+- id: H45
+  verdict: confirmed
+  finding: ''
+  fix: The public text says the ph_test structure is flexible; accept equivalent layouts (covariate-keyed
+    rows, row-list forms) for the critical ph_test_valid check.
+defect: Format and equivalence defects in the grader (see fixes).
+fix: 'H45: The public text says the ph_test structure is flexible; accept equivalent layouts (covariate-keyed
+  rows, row-list forms) for the critical ph_test_valid check.'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.
