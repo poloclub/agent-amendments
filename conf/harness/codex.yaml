@@ -1,0 +1,20 @@
+# Codex CLI harness (upstream ale_run/agents/codex), unpatched agent loop.
+# Settings as in the GPT-5.5 Codex comparison runs; the API key comes from the
+# environment (OPENAI_API_KEY).
+_target_: ale_amend.harness.Harness
+name: codex
+executor: null
+seed_route: none
+model_prefix: false        # codex receives the bare model id (`codex exec --model gpt-5.5`)
+inject_endpoint: false
+use_model_config: false    # only the model's per_harness.codex block applies
+api_key_env: OPENAI_API_KEY   # rendered as an upstream env reference, resolved at run time
+config:
+  provider: direct
+  base_url: null
+  sandbox_mode: danger-full-access
+  yolo: true
+  otel_enabled: true
+  cli_version: "0.114.0"
+  fork_version: "0.0.0-agenthle-20260614"
+  auto_compact_token_limit: 250000   # keeps input under the 272K long-context price tier

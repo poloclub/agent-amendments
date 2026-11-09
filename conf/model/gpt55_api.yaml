@@ -1,0 +1,16 @@
+# GPT-5.5 (hosted API). The harness talks to a local capture proxy on proxy_port that
+# injects the key from OPENAI_API_KEY at request time.
+_target_: ale_amend.models.api.APIEndpoint
+name: gpt55_api
+provider: openai
+model_id: openai/gpt-5.5
+proxy_port: 18903
+api_key_env: null          # the proxy holds the key
+effort: high
+checkpoint: {source: api}
+agent_config:
+  thinking_level: high     # -> reasoning_effort high (via the P3 capability map in patched arms)
+  per_harness:
+    codex:
+      reasoning_effort: xhigh
+adapters: []
