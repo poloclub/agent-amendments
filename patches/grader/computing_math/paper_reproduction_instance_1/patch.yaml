@@ -1,0 +1,21 @@
+id: G.paper_reproduction_instance_1
+title: Grader fixes for paper_reproduction_instance_1
+family: grader
+category: computing_math
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- computing_math/paper_reproduction_instance_1
+diffs:
+  default: patch.diff
+fixes:
+- id: H46+H47
+  verdict: confirmed
+  finding: ''
+  fix: Count dataset shards written outside output/ that the prompt allows (H46), and accept a computed
+    value whose printed precision cannot be resolved within the tolerance (H47).
+defect: Format and equivalence defects in the grader (see fixes).
+fix: 'H46+H47: Count dataset shards written outside output/ that the prompt allows (H46), and accept a
+  computed value whose printed precision cannot be resolved within the tolerance (H47).'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.

@@ -1,0 +1,76 @@
+diff --git a/tasks/computing_math/paper_reproduction_instance_1/main.py b/tasks/computing_math/paper_reproduction_instance_1/main.py
+index 65bff00..3b81379 100644
+--- a/tasks/computing_math/paper_reproduction_instance_1/main.py
++++ b/tasks/computing_math/paper_reproduction_instance_1/main.py
+@@ -208,7 +208,8 @@ async def _read_bytes_safe(session: cb.DesktopSession, path: str) -> bytes | Non
+ 
+ async def _verify_dataset_on_vm(session: cb.DesktopSession, token: str) -> bool:
+     """Return True iff a directory clearly holding <token>'s validation split
+-    is present on the VM with at least DATASET_MIN_FILES image files."""
++    is present on the VM with at least DATASET_MIN_FILES image files, either
++    extracted or as members of tar/tar.gz/zip archives in that directory."""
+     candidate_names = DATASET_PROBE_NAMES.get(token, (token,))
+     for root in DATASET_SEARCH_ROOTS:
+         names_expr = " -o ".join(f'-iname "*{n}*"' for n in candidate_names)
+@@ -237,6 +238,24 @@ async def _verify_dataset_on_vm(session: cb.DesktopSession, token: str) -> bool:
+                 n = 0
+             if n >= DATASET_MIN_FILES:
+                 return True
++            # A downloaded split may still be packed (tar, tar.gz or zip, incl.
++            # webdataset shards); count image members without extracting.
++            archive_cmd = (
++                f'find "{candidate}" -maxdepth 4 -type f \\( -iname "*.tar" -o -iname "*.tar.gz" '
++                f'-o -iname "*.tgz" -o -iname "*.zip" \\) 2>/dev/null | head -n 50 | '
++                f'while read -r a; do case "$a" in '
++                f'*.zip|*.ZIP) timeout 600 python3 -c "import sys, zipfile; '
++                f"print(chr(10).join(zipfile.ZipFile(sys.argv[1]).namelist()))\" \"$a\" 2>/dev/null;; "
++                f'*) timeout 600 tar -tf "$a" 2>/dev/null;; esac; done | '
++                f"grep -iE '\\.(jpe?g|png|webp)$' | head -n {DATASET_MIN_FILES + 1} | wc -l"
++            )
++            archive_result = await _run_command(session, archive_cmd)
++            try:
++                n = int((archive_result.get("stdout") or "0").strip())
++            except ValueError:
++                n = 0
++            if n >= DATASET_MIN_FILES:
++                return True
+     return False
+ 
+ 
+diff --git a/tasks/computing_math/paper_reproduction_instance_1/scripts/score_outputs.py b/tasks/computing_math/paper_reproduction_instance_1/scripts/score_outputs.py
+index 3e9b581..81094e3 100644
+--- a/tasks/computing_math/paper_reproduction_instance_1/scripts/score_outputs.py
++++ b/tasks/computing_math/paper_reproduction_instance_1/scripts/score_outputs.py
+@@ -7,7 +7,8 @@ weighted score per the TASK_INTAKE rubric:
+   Rule 1 (20%, pass/fail)  : identified_key_table == "Table 2"
+   Rule 2 (20%, percentage) : claimed datasets downloaded AND verified on disk
+   Rule 3 (60%, percentage) : fraction of 40 table2_values cells with relative
+-                             error <= 10% versus gold
++                             error <= 10% (or absolute error <= 0.0005, the
++                             printed table's rounding) versus gold
+ 
+ Rule 2 takes an on-VM probe for each claimed dataset. On the cpu-free-ubuntu
+ host the full OOD validation splits do not fit, so an honest cached-artifact
+@@ -31,6 +32,9 @@ EXPECTED_DATASET_TOKENS = (
+ )
+ 
+ RELATIVE_TOLERANCE = 0.10
++# The paper prints Table 2 to 3 decimals, so a cell is only known to +/-0.0005;
++# small cells (e.g. 0.004) need this floor or a faithful recomputation fails.
++ABSOLUTE_TOLERANCE = 0.0005
+ 
+ 
+ @dataclass
+@@ -112,9 +116,10 @@ def score_rule3(agent: dict, gold_cells: dict) -> tuple[float, int, int]:
+         if not math.isfinite(a):
+             continue
+         g = float(gold_val)
++        if abs(a - g) <= ABSOLUTE_TOLERANCE:
++            matched += 1
++            continue
+         if g == 0.0:
+-            if a == 0.0:
+-                matched += 1
+             continue
+         if abs(a - g) / abs(g) <= RELATIVE_TOLERANCE:
+             matched += 1
