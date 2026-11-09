@@ -1,0 +1,114 @@
+diff --git a/tasks/health_medicine/healthcare_tcga_luad_survival_kras/scripts/score_outputs.py b/tasks/health_medicine/healthcare_tcga_luad_survival_kras/scripts/score_outputs.py
+index a184218..66ddf5b 100644
+--- a/tasks/health_medicine/healthcare_tcga_luad_survival_kras/scripts/score_outputs.py
++++ b/tasks/health_medicine/healthcare_tcga_luad_survival_kras/scripts/score_outputs.py
+@@ -794,36 +794,88 @@ def _logrank_values(data: dict[str, Any]) -> tuple[float | None, float | None]:
+     return statistic, p_value
+ 
+ 
++# ph_test: the public contract says "structure is flexible".  Accept the
++# layouts cox.zph() output is commonly serialised into (a mapping keyed by
++# covariate, or a list of rows naming the covariate, at the top level of
++# ph_test or one container level below it) and the usual statistic / p-value
++# spellings.  Each required covariate still needs its own named entry with a
++# non-negative statistic and a p-value in [0, 1]; unnamed rows are not
++# attributed to covariates.
++_PH_STATISTIC_KEYS = (
++    "test_statistic",
++    "statistic",
++    "chisq",
++    "chi_square",
++    "chi2",
++    "chi_sq",
++    "chisquare",
++    "chi_squared",
++)
++_PH_P_VALUE_KEYS = ("p_value", "p", "pvalue", "p.value", "pval", "p_val")
++_PH_NAME_KEYS = (
++    "variable",
++    "term",
++    "covariate",
++    "name",
++    "var",
++    "_row",
++    "rowname",
++    "rownames",
++)
++
++
++def _lower_keys(mapping: dict[str, Any]) -> dict[str, Any]:
++    lowered: dict[str, Any] = {}
++    for key, value in mapping.items():
++        lowered.setdefault(str(key).strip().lower(), value)
++    return lowered
++
++
++def _ph_row_name(row: dict[str, Any]) -> object:
++    lowered = _lower_keys(row)
++    for key in _PH_NAME_KEYS:
++        if lowered.get(key) not in (None, ""):
++            return lowered[key]
++    return None
++
++
++def _ph_entries(section: dict[str, Any]) -> list[tuple[object, dict[str, Any]]]:
++    entries: list[tuple[object, dict[str, Any]]] = []
++
++    def add_list(rows: list[Any]) -> None:
++        entries.extend(
++            (_ph_row_name(row), row) for row in rows if isinstance(row, dict)
++        )
++
++    for key, value in section.items():
++        if isinstance(value, dict):
++            if _normalize_variable_name(key):
++                # covariate keyed directly under ph_test
++                entries.append((key, value))
++            # container keyed by covariate (per_variable, by_covariate, ...)
++            entries.extend(
++                (name, row) for name, row in value.items() if isinstance(row, dict)
++            )
++        elif isinstance(value, list):
++            # rows naming their covariate (table, per_term, by_term, ...)
++            add_list(value)
++    return entries
++
++
+ def _validate_ph_test(data: dict[str, Any]) -> tuple[bool, dict[str, object]]:
+     section = data.get("ph_test")
+     if not isinstance(section, dict):
+         return False, {"ph_variables": []}
+-    entries: list[tuple[object, object]] = []
+-    if isinstance(section.get("per_variable"), dict):
+-        entries.extend(section["per_variable"].items())
+-    if isinstance(section.get("table"), list):
+-        entries.extend(
+-            (item.get("variable"), item)
+-            for item in section["table"]
+-            if isinstance(item, dict)
+-        )
+-    if not entries:
+-        entries.extend(
+-            (key, value)
+-            for key, value in section.items()
+-            if isinstance(value, dict) and _normalize_variable_name(key)
+-        )
+     valid_variables: set[str] = set()
+-    for raw_name, raw_values in entries:
++    for raw_name, raw_values in _ph_entries(section):
+         if not isinstance(raw_values, dict):
+             continue
+-        name = _normalize_variable_name(raw_name or raw_values.get("variable"))
++        name = _normalize_variable_name(raw_name or _ph_row_name(raw_values))
+         if name is None:
+             continue
+-        statistic = _first_float(
+-            raw_values, "test_statistic", "statistic", "chisq", "chi_square"
+-        )
+-        p_value = _first_float(raw_values, "p_value", "p", "pvalue")
++        values = _lower_keys(raw_values)
++        statistic = _first_float(values, *_PH_STATISTIC_KEYS)
++        p_value = _first_float(values, *_PH_P_VALUE_KEYS)
+         if (
+             statistic is None
+             or statistic < 0

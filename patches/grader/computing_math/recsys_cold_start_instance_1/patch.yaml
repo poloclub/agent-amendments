@@ -1,0 +1,21 @@
+id: G.recsys_cold_start_instance_1
+title: Grader fixes for recsys_cold_start_instance_1
+family: grader
+category: computing_math
+status: adopted
+introduced: '2026-11-04'
+tasks:
+- computing_math/recsys_cold_start_instance_1
+diffs:
+  default: patch.diff
+fixes:
+- id: H44
+  verdict: confirmed
+  finding: ''
+  fix: Accept the model keys under `name`/`model` and widen the dimensionality key list; the prompt names
+    neither.
+defect: Format and equivalence defects in the grader (see fixes).
+fix: 'H44: Accept the model keys under `name`/`model` and widen the dimensionality key list; the prompt
+  names neither.'
+evidence: Each fix has positive and negative controls (rerun, all matching); the original grader must
+  reproduce the recorded score before a regrade delta counts.
