@@ -1,0 +1,29 @@
+diff --git a/ale_run/orchestration/lifecycle.py b/ale_run/orchestration/lifecycle.py
+index d45f535..6fd4252 100644
+--- a/ale_run/orchestration/lifecycle.py
++++ b/ale_run/orchestration/lifecycle.py
+@@ -819,6 +819,15 @@ def _trajectory_status(agent_status: str, eval_status: str) -> str:
+     return "completed"
+ 
+ 
++def _p17_network_mode(declared: str | None, task_id: str) -> str | None:
++    """P17-force: ALE_P17_FORCE_OFF lists task paths run with network "off" when the card declares no mode."""
++    forced = {t.strip() for t in os.environ.get("ALE_P17_FORCE_OFF", "").split(",") if t.strip()}
++    if declared is None and task_id and task_id in forced:
++        logger.info("P17-force: %s declares no network mode; forcing network_mode=off", task_id)
++        return "off"
++    return declared
++
++
+ def _build_env_spec(task_meta: dict[str, Any], *, unit: RunUnit | None = None) -> SandboxSpec:
+     snapshot = task_meta.get("image_category") or task_meta.get("snapshot_name")
+     if not snapshot:
+@@ -843,7 +852,7 @@ def _build_env_spec(task_meta: dict[str, Any], *, unit: RunUnit | None = None) -
+         task_id=task_id,
+         harness=harness,
+         model_tag=model_tag,
+-        network_mode=task_meta.get("network_mode"),
++        network_mode=_p17_network_mode(task_meta.get("network_mode"), task_id),
+     )
+ 
+ 
