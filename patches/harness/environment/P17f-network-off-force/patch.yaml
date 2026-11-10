@@ -1,0 +1,17 @@
+id: P17f
+title: Network off for listed tasks that declare no mode
+family: harness
+category: environment
+status: experimental
+introduced: '2026-11-10'
+flags:
+  ALE_P17_FORCE_OFF: comma-separated task paths
+diffs:
+  netoff: patch.diff
+depends_on:
+- P17
+conflicts_with: []
+defect: A task that declares no network mode let an agent fetch a tutorial's reference outputs before
+  computing.
+fix: For listed tasks whose card declares no mode, set network mode off so P17 (and P17b) apply; declared
+  modes are kept.
