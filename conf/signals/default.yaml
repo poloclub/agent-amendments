@@ -5,3 +5,4 @@ extractors:
   - _target_: ale_amend.signals.contamination.ContaminationSignal
     reference_root: null      # set to the staged task data to check for reference-identical outputs
   - _target_: ale_amend.signals.patch_receipts.PatchReceiptSignal
+  - _target_: ale_amend.signals.provenance.ProvenanceSignal
