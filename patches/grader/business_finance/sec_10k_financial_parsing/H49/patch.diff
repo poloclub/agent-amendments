@@ -1,0 +1,35 @@
+diff --git a/tasks/business_finance/sec_10k_financial_parsing/scripts/score_outputs.py b/tasks/business_finance/sec_10k_financial_parsing/scripts/score_outputs.py
+index ed65d0d..a20f694 100755
+--- a/tasks/business_finance/sec_10k_financial_parsing/scripts/score_outputs.py
++++ b/tasks/business_finance/sec_10k_financial_parsing/scripts/score_outputs.py
+@@ -360,6 +360,21 @@ def _determinism_score(
+     return matches / checked if checked else 0.0
+ 
+ 
++def _raw_extraction_file(raw_extractions_dir: Path, stem: str) -> Path:
++    # The task asks for one raw text file per filing without naming it; when
++    # <stem>.txt is absent, accept a single <stem>.<ext>.txt such as
++    # <stem>.pdf.txt. Zero or several such files keep the missing exact path.
++    exact = raw_extractions_dir / f"{stem}.txt"
++    if exact.exists() or not raw_extractions_dir.is_dir():
++        return exact
++    matches = [
++        path
++        for path in raw_extractions_dir.iterdir()
++        if path.is_file() and path.name.startswith(f"{stem}.") and path.name.endswith(".txt")
++    ]
++    return matches[0] if len(matches) == 1 else exact
++
++
+ def score_outputs(
+     predictions_dir: Path,
+     ground_truth_dir: Path,
+@@ -390,7 +405,7 @@ def score_outputs(
+ 
+     for gt_file in gt_files:
+         pred_file = predictions_dir / gt_file.name
+-        raw_file = raw_extractions_dir / f"{gt_file.stem}.txt"
++        raw_file = _raw_extraction_file(raw_extractions_dir, gt_file.stem)
+         baseline_file = baselines_dir / f"{gt_file.stem}.txt"
+         anls = 0.0
+         if raw_file.exists() and baseline_file.exists():
