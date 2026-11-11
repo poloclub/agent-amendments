@@ -1,0 +1,9 @@
+# U with the P11 LLM client timeout: the unpatched arm as recorded on QEMU/KVM, where a 600 s client
+# timeout ended long turns. Every other ALE_P* flag is off, as the recorded launcher asserted.
+name: U_p11
+label: U (P11)
+variant: ${.name}
+stack: U_p11
+description: Upstream + routing fix + P11.
+env:
+  ALE_P11: "1"
