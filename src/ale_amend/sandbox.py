@@ -24,6 +24,8 @@ class Sandbox:
     options: dict[str, Any] = field(default_factory=dict)
     excludes_tasks: list[str] = field(default_factory=list)
     output_path: str | None = None         # "local": upstream copies each run's output/ back to the host
+    adapters: list[str] = field(default_factory=list)   # sandbox-access patches added to the stack in every arm
+    env: dict[str, str] = field(default_factory=dict)   # flags those adapters need
 
     def render(self, task_data_root: str) -> str:
         """The environment yaml for one run."""

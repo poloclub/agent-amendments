@@ -121,9 +121,9 @@ class Runner:
     # -- planning -------------------------------------------------------------
     def plan(self, spec: RunSpec) -> RunPlan:
         stack = self.stacks.get(spec.arm.stack)
-        overlays, skipped = self._adapters(spec.model, stack)
+        overlays, skipped = self._adapters(spec.model, stack, spec.sandbox)
         overlays += [p for p in spec.prompt_patches if p not in overlays]
-        self._check_flags(spec.arm, stack, overlays, spec.model.env)
+        self._check_flags(spec.arm, stack, overlays, {**(spec.model.env or {}), **(spec.sandbox.env or {})})
         if not spec.sandbox.supports(spec.task):
             raise RunConfigError(f"{spec.task} is excluded by sandbox {spec.sandbox.name}")
         tree_path = self.builder.path_for(stack, [self.catalog[o] for o in overlays])
@@ -140,9 +140,9 @@ class Runner:
         command = [str(Tree(tree_path, stack.name, {}).python), "-m", "ale_run", "run", exp_name]
         return RunPlan(spec, stack, overlays, skipped, tree_path, files, env, command)
 
-    def _adapters(self, model: ModelEndpoint, stack: Stack) -> tuple[list[str], list[str]]:
+    def _adapters(self, model: ModelEndpoint, stack: Stack, sandbox: Sandbox | None = None) -> tuple[list[str], list[str]]:
         have, use, skip = set(stack.ids), [], []
-        for a in model.adapters or []:
+        for a in [*(model.adapters or []), *((sandbox.adapters if sandbox else None) or [])]:
             patch = self.catalog[a]
             (use if set(patch.depends_on) <= have | set(use) else skip).append(a)
         return use, skip
@@ -158,6 +158,7 @@ class Runner:
         env.update(PYTHONUNBUFFERED="1", CUDA_DEVICE_ORDER="PCI_BUS_ID")
         env.update(spec.arm.env)
         env.update({str(k): str(v) for k, v in (spec.model.env or {}).items()})
+        env.update({str(k): str(v) for k, v in (spec.sandbox.env or {}).items()})
         if spec.arm.env.get("ALE_P3_STRAP") == "1":
             env["ALE_STRAP_CAPS"] = str(spec.run_dir / "capabilities.json")
         wall = spec.arm.env.get("ALE_CL_WALL_S")

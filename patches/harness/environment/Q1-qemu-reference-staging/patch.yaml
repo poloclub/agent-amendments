@@ -1,0 +1,21 @@
+id: Q1
+title: 'QEMU guests: stage the plaintext reference after the agent stops'
+family: harness
+category: environment
+status: infrastructure
+introduced: '2026-11-11'
+flags:
+  ALE_Q1: 1 = on
+  ALE_Q1_REFERENCE_ROOT: host task-data root holding <domain>/<task>/<variant>/reference
+diffs:
+  default: patch.diff
+depends_on: []
+conflicts_with: []
+defect: On QEMU guests the reference is staged by decrypting a reference archive inside the guest, which
+  needs the archive password in the run environment and leaves the archive in the guest; without it the
+  reference never arrives and the run cannot be graded.
+fix: Before the agent starts, remove the encrypted reference archives from the guest (the agent works without
+  them); after it stops, copy the host's plaintext reference/ into the guest through the QEMU exchange
+  share and verify the guest file list matches the host's. A task without a host reference/ is skipped exactly as on Docker. Sandbox-access fix applied
+  in both arms of a QEMU comparison.
+evidence: The guest file list is checked against the host after every copy-in; a mismatch fails the run.

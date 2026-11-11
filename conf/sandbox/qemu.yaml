@@ -1,0 +1,21 @@
+# Upstream QEMU/KVM provider with the v1.1 Ubuntu guest, for the eight scope tasks the
+# Docker profile excludes (conf/task_set/qemu8.yaml). Needs /dev/kvm on the host.
+_target_: ale_amend.sandbox.Sandbox
+name: qemu
+provider: qemu
+snapshot: cpu-free-ubuntu
+image: ale-ubuntu22-v1-1
+image_ref: hf://agents-last-exam/ale-images-qcow2/ale-ubuntu22-v1.1.qcow2@21290f6d47ae765def3c799281e8cf6e4bc22a22
+options:
+  disk_source: hf://agents-last-exam/ale-images-qcow2/ale-ubuntu22-v1.1.qcow2
+  image_revision: 21290f6d47ae765def3c799281e8cf6e4bc22a22
+  root: ~/.cache/ale/qemu
+  runner_image: agentslastexam/ale-qemu:0.2.0
+  runner_pull_policy: missing
+  shm_size: 2g
+  ready_timeout_s: 900
+excludes_tasks: []
+adapters: [Q1]             # reference staging for QEMU guests, in every arm
+env:
+  ALE_Q1: "1"
+  ALE_Q1_REFERENCE_ROOT: ${data.root}
