@@ -1,0 +1,18 @@
+id: G.sec_10k_financial_parsing.H49
+title: H49 for sec_10k_financial_parsing
+family: grader
+category: business_finance
+status: adopted
+introduced: '2026-11-11'
+tasks:
+- business_finance/sec_10k_financial_parsing
+diffs:
+  default: patch.diff
+depends_on: []
+fixes:
+- id: H49
+  verdict: confirmed
+  finding: ''
+  fix: Accept exactly one raw extraction named <stem>.<anything>.txt when <stem>.txt is absent.
+defect: ''
+fix: Accept exactly one raw extraction named <stem>.<anything>.txt when <stem>.txt is absent.

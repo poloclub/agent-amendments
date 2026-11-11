@@ -1,0 +1,19 @@
+id: G.cost_optimization_1.H50
+title: H50 for cost_optimization_1
+family: grader
+category: computing_math
+status: adopted
+introduced: '2026-11-11'
+tasks:
+- computing_math/cost_optimization_1
+diffs:
+  default: patch.diff
+depends_on:
+- G.cost_optimization_1
+fixes:
+- id: H50
+  verdict: confirmed
+  finding: ''
+  fix: current_config / recommended_config also pass as a non-empty JSON object or list.
+defect: ''
+fix: current_config / recommended_config also pass as a non-empty JSON object or list.

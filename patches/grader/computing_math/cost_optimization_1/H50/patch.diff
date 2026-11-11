@@ -1,0 +1,18 @@
+diff --git a/tasks/computing_math/cost_optimization_1/scripts/score_outputs.py b/tasks/computing_math/cost_optimization_1/scripts/score_outputs.py
+index b0b0060..0938357 100644
+--- a/tasks/computing_math/cost_optimization_1/scripts/score_outputs.py
++++ b/tasks/computing_math/cost_optimization_1/scripts/score_outputs.py
+@@ -138,7 +138,12 @@ def _has_required_summary_field(summary: dict[str, Any], field: str) -> bool:
+ def _recommendation_has_required_field(recommendation: dict[str, Any], field: str) -> bool:
+     if field in REQUIRED_RECOMMENDATION_NUMERIC_FIELDS:
+         return _coerce_float(recommendation.get(field)) is not None
+-    return _nonempty_text(recommendation.get(field))
++    value = recommendation.get(field)
++    # The brief lists the config fields without a format; a structured
++    # (non-empty) JSON object or list describes a config as well as a string.
++    if field in {"current_config", "recommended_config"} and isinstance(value, (dict, list)):
++        return bool(value)
++    return _nonempty_text(value)
+ 
+ 
+ def _build_alias_lookup(source_manifest: dict[str, Any] | None) -> dict[str, str]:
