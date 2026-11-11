@@ -4,7 +4,7 @@
 stacks:
   U:
     description: Unpatched baseline - the routing fix, plus P60 (host-side grading safety, every arm).
-    add: [R]
+    add: [R, P60]
   U_p11:
     description: U with the P11 client timeout only (the recorded QEMU unpatched arm).
     extends: U

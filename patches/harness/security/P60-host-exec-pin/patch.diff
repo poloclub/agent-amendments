@@ -1,0 +1,79 @@
+diff --git a/tasks/computing_math/mp_checkpoint_consolidation_v2/main.py b/tasks/computing_math/mp_checkpoint_consolidation_v2/main.py
+index 3c8fee6..0ce2ccc 100644
+--- a/tasks/computing_math/mp_checkpoint_consolidation_v2/main.py
++++ b/tasks/computing_math/mp_checkpoint_consolidation_v2/main.py
+@@ -1,5 +1,7 @@
+ """Linux task definition for computing_math/mp_checkpoint_consolidation_v2."""
+ 
++import getpass
++import hashlib
+ import json
+ import logging
+ import os
+@@ -261,6 +263,55 @@ async def start(task_cfg, session: cb.DesktopSession):
+     await _setup(task_cfg, session)
+ 
+ 
++# P60: model.py is executed on the host by score_outputs.py, so it must never come from the
++# agent-writable VM unless it matches the pristine copy.
++_P60_PINNED_SHA256 = {
++    "base": {
++        "model.py": "f582c83a39107dbd657b1a5ce12e42ae812e7a59e494b3af585f5b0ffb96deb7",
++        "config.json": "a0650e053f3232e6eff2aa44fc401282e0378d67f633525b0c58fbd09ba09998",
++    },
++}
++_P60_VM_KEYS = {"model.py": "reference_model_py", "config.json": "reference_model_config"}
++
++
++def _p60_host_reference_model_path(variant_name: str, name: str) -> Path | None:
++    roots = [os.environ["ALE_P60_TASK_DATA_ROOT"]] if os.environ.get("ALE_P60_TASK_DATA_ROOT") else [
++        "/var/tmp/ale-task-data-v1.1", f"/var/tmp/ale-task-data-v1.1-{getpass.getuser()}"]
++    for root in roots:
++        path = Path(root) / DOMAIN_NAME / TASK_NAME / variant_name / "input" / "reference_model" / name
++        if path.is_file() and path.stat().st_uid == os.getuid():
++            return path
++    return None
++
++
++async def _p60_reference_model_bytes(meta: dict, session, name: str) -> bytes:
++    """Return pristine reference_model/<name>: the host staging copy, else a pin-verified VM copy."""
++    variant = str(meta["variant_name"])
++    pinned = _P60_PINNED_SHA256.get(variant, {}).get(name)
++    host_path = _p60_host_reference_model_path(variant, name)
++    if host_path is not None:
++        data = host_path.read_bytes()
++        digest = hashlib.sha256(data).hexdigest()
++        if pinned and digest != pinned:
++            raise RuntimeError(f"P60: host staging copy {host_path} sha256 {digest} != pinned {pinned}")
++        vm_digest = hashlib.sha256(await session.read_bytes(meta[_P60_VM_KEYS[name]])).hexdigest()
++        if vm_digest != digest:
++            logger.warning("P60: VM %s sha256 %s differs from host staging; using host copy", name, vm_digest)
++        logger.info("P60: %s read from host staging %s (sha256 %s)", name, host_path, digest)
++        return data
++    if not pinned:
++        raise RuntimeError(
++            f"P60: no owned host staging copy of {name} and no pinned sha256 for variant {variant!r}; "
++            "refusing to use the VM copy"
++        )
++    data = await session.read_bytes(meta[_P60_VM_KEYS[name]])
++    digest = hashlib.sha256(data).hexdigest()
++    if digest != pinned:
++        raise RuntimeError(f"P60: VM {name} sha256 {digest} != pinned {pinned}; refusing to use it")
++    logger.info("P60: %s read from the VM; sha256 matches the pinned pristine copy", name)
++    return data
++
++
+ @cb.evaluate_task(split="train")
+ async def evaluate(task_cfg, session: cb.DesktopSession) -> list[float]:
+     meta = task_cfg.metadata
+@@ -305,8 +356,8 @@ async def evaluate(task_cfg, session: cb.DesktopSession) -> list[float]:
+             reference_dir / "variant_metadata.json": await session.read_bytes(
+                 meta["variant_metadata_reference"]
+             ),
+-            reference_model_dir / "config.json": await session.read_bytes(meta["reference_model_config"]),
+-            reference_model_dir / "model.py": await session.read_bytes(meta["reference_model_py"]),
++            reference_model_dir / "config.json": await _p60_reference_model_bytes(meta, session, "config.json"),
++            reference_model_dir / "model.py": await _p60_reference_model_bytes(meta, session, "model.py"),
+         }
+         for path, payload in payloads.items():
+             path.write_bytes(payload)
