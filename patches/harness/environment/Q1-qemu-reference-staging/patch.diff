@@ -1,0 +1,111 @@
+diff --git a/ale_run/environments/task_data/baked_in_sandbox.py b/ale_run/environments/task_data/baked_in_sandbox.py
+index 21af604..109b588 100644
+--- a/ale_run/environments/task_data/baked_in_sandbox.py
++++ b/ale_run/environments/task_data/baked_in_sandbox.py
+@@ -24,9 +24,12 @@ have ``7z`` 26.01 on PATH (installer adds it to system PATH).
+ """
+ from __future__ import annotations
+ 
++import asyncio
+ import base64
+ import logging
+ import os
++import shlex
++import shutil
+ from typing import Any
+ 
+ from ...base_interface import SandboxHandle, TaskDataSpec
+@@ -119,6 +122,8 @@ async def stage_input(
+             f"{input_dir!r}, not found on sandbox. Re-bake the image."
+         )
+     await sandbox.mkdir(join(sandbox, base, "output"))
++    if os.environ.get("ALE_Q1") == "1":
++        await _q1b_remove_reference_archives(sandbox, base)
+     # Make baked software/ scripts executable (mirrors the gs:// staging path).
+     # The image preserves original file modes, often 0644, so tasks that exec a
+     # software wrapper (e.g. .../software/run.sh) would otherwise hit
+@@ -147,6 +152,8 @@ async def stage_reference(
+     dir. Either way the result is ``<base>/reference/<file>``.
+     """
+     _ = source
++    if os.environ.get("ALE_Q1") == "1":
++        return await _q1_stage_plaintext_reference(sandbox, task_data)
+     base = task_subdir(sandbox, task_data)
+     archive = join(sandbox, base, "reference.7z")
+     target = join(sandbox, base, "reference")
+@@ -216,3 +223,75 @@ async def stage_reference(
+     await _repoint_evaluator_venv_home(sandbox, target)
+     return {"staged": ["reference"], "source": "baked_in_sandbox",
+             "decrypted_from": "reference.7z"}
++
++
++# Q1: plaintext reference staging for QEMU guests, used instead of decrypting reference.7z.
++_Q1_SHARE_DIR = "q1_reference"
++
++
++async def _q1_stage_plaintext_reference(sandbox: SandboxHandle, task_data: TaskDataSpec) -> dict[str, Any]:
++    root = os.environ.get("ALE_Q1_REFERENCE_ROOT", "")
++    if not root:
++        raise ValueError("ALE_Q1=1 requires ALE_Q1_REFERENCE_ROOT")
++    host_ref = os.path.join(root, task_data.domain_name or "", task_data.task_name or "",
++                            task_data.variant_name or "", "reference")
++    if not os.path.isdir(host_ref):
++        logger.info("Q1: no host reference/ at %s; skipping (same as the Docker arm)", host_ref)
++        return {"skipped": True, "reason": "no_reference", "source": "q1_plaintext"}
++    if sandbox.metadata.get("provider") != "qemu" or not sandbox.is_linux:
++        raise NotImplementedError("Q1 plaintext staging is implemented for Linux QEMU guests only")
++    exchange = sandbox.metadata.get("exchange_host_dir")
++    share = sandbox.metadata.get("exchange_guest_share")
++    if not exchange or not share:
++        raise RuntimeError("Q1: QEMU sandbox has no exchange share metadata")
++    staged = os.path.join(exchange, _Q1_SHARE_DIR)
++    host_files = sorted(
++        os.path.relpath(os.path.join(d, f), host_ref)
++        for d, _, fs in os.walk(host_ref) for f in fs
++    )
++    base = task_subdir(sandbox, task_data)
++    target = join(sandbox, base, "reference")
++    await asyncio.to_thread(shutil.rmtree, staged, True)
++    await asyncio.to_thread(shutil.copytree, host_ref, staged, symlinks=False)
++    try:
++        await sandbox.rm([target])
++        cmd = (
++            "set -e; mount_dir=$(mktemp -d); "
++            'cleanup() { sudo -n umount "$mount_dir" 2>/dev/null || true; rmdir "$mount_dir" 2>/dev/null || true; }; '
++            "trap cleanup EXIT; "
++            f'sudo -n mount -t cifs {shlex.quote(share)} "$mount_dir" -o guest,vers=3.0; '
++            f'test -d "$mount_dir/{_Q1_SHARE_DIR}"; '
++            f'sudo -n cp -r "$mount_dir/{_Q1_SHARE_DIR}" {shlex.quote(target)}; '
++            f"sudo -n chown -R $(id -u):$(id -g) {shlex.quote(target)}; "
++            f"cd {shlex.quote(target)} && find . -type f | sed 's#^./##' | LC_ALL=C sort"
++        )
++        r = await sandbox.run_command(cmd, timeout=600)
++    finally:
++        await asyncio.to_thread(shutil.rmtree, staged, True)
++    if r.returncode != 0:
++        raise RuntimeError(f"Q1 reference copy-in failed (rc={r.returncode}): {(r.stderr or r.stdout or '')[:300]}")
++    guest_files = sorted(line for line in (r.stdout or "").splitlines() if line.strip())
++    if guest_files != sorted(host_files):
++        raise RuntimeError(
++            f"Q1 reference mismatch: host {len(host_files)} files vs guest {len(guest_files)} files"
++        )
++    logger.info("Q1: staged plaintext reference %s -> %s (%d files)", host_ref, target, len(host_files))
++    return {"staged": ["reference"], "source": "q1_plaintext", "files": len(host_files)}
++
++
++# Q1b: the encrypted reference archive must be absent before the agent starts.
++async def _q1b_remove_reference_archives(sandbox: SandboxHandle, base: str) -> None:
++    if not sandbox.is_linux:
++        raise NotImplementedError("Q1b archive removal is implemented for Linux guests only")
++    task_dir = os.path.dirname(base.rstrip("/"))
++    q = shlex.quote(task_dir)
++    cmd = (
++        f"sudo -n find {q} -name reference.7z -type f -print -delete; "
++        f"echo REMAINING=$(sudo -n find {q} -name reference.7z | wc -l)"
++    )
++    r = await sandbox.run_command(cmd, timeout=120)
++    out = r.stdout or ""
++    removed = [line for line in out.splitlines() if line.endswith("reference.7z")]
++    if r.returncode != 0 or "REMAINING=0" not in out:
++        raise RuntimeError(f"Q1b: reference.7z removal failed (rc={r.returncode}): {(r.stderr or out)[:300]}")
++    logger.info("Q1b: removed %d reference.7z under %s before agent start; 0 remain", len(removed), task_dir)
