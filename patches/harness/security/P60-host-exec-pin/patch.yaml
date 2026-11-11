@@ -1,0 +1,18 @@
+id: P60
+title: Load host-side grading code from the pristine task copy
+family: harness
+category: security
+status: adopted
+introduced: '2026-11-11'
+flags: {}
+diffs:
+  default: patch.diff
+depends_on: []
+conflicts_with: []
+defect: One task's evaluate() runs on the host and loads `input/reference_model/model.py` read back from
+  the VM via `exec_module`; with passwordless sudo in the container, an agent-edited file would run on
+  the run host.
+fix: Load the model files from the pristine host staging copy (owner-checked, pinned by sha256); with
+  no host copy, use the VM copy only if it matches the pin, otherwise fail evaluation. Applied in every
+  arm.
+evidence: 8/8 tests; recorded scores unchanged on regression replays.
