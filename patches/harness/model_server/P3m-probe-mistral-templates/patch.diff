@@ -1,0 +1,26 @@
+diff --git a/ale_run/agents/ale_claw/harness/model/strap.py b/ale_run/agents/ale_claw/harness/model/strap.py
+index 2e742b6..be4a647 100644
+--- a/ale_run/agents/ale_claw/harness/model/strap.py
++++ b/ale_run/agents/ale_claw/harness/model/strap.py
+@@ -148,6 +148,12 @@ def _err(resp: Any) -> str:
+     return str(resp)[:300]
+ 
+ 
++def _qwen_style(model_id: str) -> bool:
++    """Only Qwen chat templates take enable_thinking; vLLM's mistral tokenizer mode
++    rejects any request that carries chat_template_kwargs (400)."""
++    return "qwen" in model_id.lower()
++
++
+ def run_preflight(base_url: str, api_key: str | None, model: str) -> dict[str, Any]:
+     t0 = time.time()
+     model_id = model.split("/", 1)[1] if model.startswith("openai/") else model
+@@ -221,7 +227,7 @@ def run_preflight(base_url: str, api_key: str | None, model: str) -> dict[str, A
+     for _ in range(2):
+         st, r = _post(base_url, "/chat/completions", api_key, {
+             "model": model_id, "max_tokens": 256, "temperature": 0, "tools": [tool], "tool_choice": "auto",
+-            "chat_template_kwargs": {"enable_thinking": False},
++            **({"chat_template_kwargs": {"enable_thinking": False}} if _qwen_style(model_id) else {}),
+             "messages": [{"role": "user", "content": "Call the ping tool with x=1 now. Do not answer in text."}]})
+         last = (st, r)
+         if st == 200:

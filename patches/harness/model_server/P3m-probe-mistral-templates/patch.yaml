@@ -1,0 +1,17 @@
+id: P3m
+title: 'Capability probe: chat_template_kwargs only for Qwen templates'
+family: harness
+category: model_server
+status: infrastructure
+introduced: '2026-11-12'
+flags: {}
+diffs:
+  default: patch.diff
+depends_on:
+- P3
+conflicts_with: []
+defect: 'The P3 tool-protocol probe always sends `chat_template_kwargs={enable_thinking: false}`. vLLM''s
+  mistral tokenizer mode returns 400 for any request carrying `chat_template_kwargs`, so every patched
+  run against a Mistral-format server stops in preflight.'
+fix: Send `chat_template_kwargs` only when the served model id names Qwen. Model-access adapter for Devstral;
+  applied only to stacks that contain P3.

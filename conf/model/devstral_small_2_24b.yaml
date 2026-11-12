@@ -1,0 +1,26 @@
+# Devstral Small 2 (24B), Mistral-format weights, served by vLLM.
+# Adapter P3m: the P3 capability probe sends chat_template_kwargs only to Qwen
+# templates (vLLM's mistral tokenizer mode rejects them). Applies only where P3 exists.
+_target_: ale_amend.models.vllm.VLLMEndpoint
+name: devstral_small_2_24b
+model_id: openai/Devstral-Small-2-24B
+served_name: Devstral-Small-2-24B
+port: 18101
+proxy_port: 18103
+checkpoint:
+  source: huggingface
+  repo_id: mistralai/Devstral-Small-2-24B-Instruct-2512
+  revision: 55c5b41e98c2dbd21b0c8afffc540dcfc9eb5128
+  quantization: null
+  manifest: conf/model/manifests/devstral_small_2_24b.sha256
+serve_env:
+  VLLM_USE_DEEP_GEMM: "0"
+serve_args: [--tokenizer-mode, mistral, --config-format, mistral, --load-format, mistral,
+             --max-model-len, "131072", --kv-cache-dtype, fp8, --enable-prefix-caching,
+             --max-num-seqs, "16", --seed, "1", --enable-auto-tool-choice,
+             --tool-call-parser, mistral, --enable-prompt-tokens-details]
+agent_config:              # same keys as the Qwen arm; only the model differs
+  thinking_level: high
+  gui_thinking_level: high
+  vision_thinking_level: high
+adapters: [P3m]
