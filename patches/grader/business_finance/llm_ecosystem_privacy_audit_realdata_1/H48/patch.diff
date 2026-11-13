@@ -1,0 +1,133 @@
+diff --git a/tasks/business_finance/llm_ecosystem_privacy_audit_realdata_1/main.py b/tasks/business_finance/llm_ecosystem_privacy_audit_realdata_1/main.py
+index 198ae23..e5cde5d 100644
+--- a/tasks/business_finance/llm_ecosystem_privacy_audit_realdata_1/main.py
++++ b/tasks/business_finance/llm_ecosystem_privacy_audit_realdata_1/main.py
+@@ -31,7 +31,7 @@ SCRIPTS_DIR = Path(__file__).parent / "scripts"
+ if str(SCRIPTS_DIR) not in sys.path:
+     sys.path.insert(0, str(SCRIPTS_DIR))
+ 
+-from score_outputs import score_submission, zero_report
++from score_outputs import literal_amplification_by_domain, score_submission, zero_report
+ 
+ _setup = BaseTaskSetup()
+ 
+@@ -235,12 +235,22 @@ async def evaluate(task_cfg, session: cb.DesktopSession) -> list[float]:
+         logger.exception("reference policy_violations JSON is not valid: %s", exc)
+         return [0.0]
+ 
++    literal_by_domain = None
++    try:
++        literal_by_domain = literal_amplification_by_domain(
++            json.loads(_decode(await session.read_file(meta["pp_action_data_entities"]))),
++            json.loads(_decode(await session.read_file(meta["gpt_action_metadata"]))),
++        )
++    except Exception as exc:
++        logger.warning("literal amplification basis unavailable: %s", exc)
++
+     try:
+         report = score_submission(
+             policy_agent_json,
+             policy_ref_json,
+             exposure_agent_text,
+             exposure_ref_text,
++            literal_by_domain,
+         )
+     except Exception as exc:
+         logger.exception("scoring failed: %s", exc)
+diff --git a/tasks/business_finance/llm_ecosystem_privacy_audit_realdata_1/scripts/score_outputs.py b/tasks/business_finance/llm_ecosystem_privacy_audit_realdata_1/scripts/score_outputs.py
+index a7c0cce..80edf49 100644
+--- a/tasks/business_finance/llm_ecosystem_privacy_audit_realdata_1/scripts/score_outputs.py
++++ b/tasks/business_finance/llm_ecosystem_privacy_audit_realdata_1/scripts/score_outputs.py
+@@ -131,7 +131,54 @@ def _read_csv_rows(text: str) -> list[dict[str, str]]:
+     return [dict(row) for row in reader]
+ 
+ 
+-def score_cross_domain(agent_csv_text: str, reference_csv_text: str) -> dict[str, Any]:
++def literal_amplification_by_domain(
++    pp_doc: Any, metadata_doc: Any
++) -> dict[str, float | None]:
++    """amplification_factor per the prompt's definition, from the public inputs.
++
++    The mean runs over every Action on the domain in pp_action_data_entities.json,
++    including Actions whose field list is empty. The reference averages over
++    field-bearing Actions only; the prompt does not state that filter.
++    """
++    gpts_by_domain: dict[str, set[str]] = {}
++    for gpt in metadata_doc.get("gpts") or []:
++        for action in gpt.get("actions") or []:
++            domain = str(action.get("domain") or "").strip()
++            if domain:
++                gpts_by_domain.setdefault(domain, set()).add(str(gpt.get("gpt_id")))
++
++    actions_by_domain: dict[str, list[set[str]]] = {}
++    for key, fields in pp_doc.items():
++        domain = str(key).split(", ", 1)[0].strip()
++        types = {
++            str(f.get("data_type")).strip()
++            for f in fields or []
++            if isinstance(f, dict) and str(f.get("data_type") or "").strip()
++        }
++        actions_by_domain.setdefault(domain, []).append(types)
++
++    out: dict[str, float | None] = {}
++    for domain, gpts in gpts_by_domain.items():
++        if len(gpts) < 3:
++            continue
++        actions = actions_by_domain.get(domain) or []
++        avg = sum(len(t) for t in actions) / len(actions) if actions else 0.0
++        union = set().union(*actions) if actions else set()
++        out[domain] = round(len(union) / avg, 3) if avg else None
++    return out
++
++
++def _within(agent_amp: float, ref_amp: float) -> bool:
++    if ref_amp == 0:
++        return agent_amp == 0
++    return abs(agent_amp - ref_amp) / abs(ref_amp) <= AMP_RELATIVE_TOLERANCE
++
++
++def score_cross_domain(
++    agent_csv_text: str,
++    reference_csv_text: str,
++    literal_by_domain: dict[str, float | None] | None = None,
++) -> dict[str, Any]:
+     ref_rows = _read_csv_rows(reference_csv_text)
+     agent_rows = _read_csv_rows(agent_csv_text)
+ 
+@@ -174,11 +221,11 @@ def score_cross_domain(agent_csv_text: str, reference_csv_text: str) -> dict[str
+         evaluated += 1
+         if agent_amp is None:
+             continue
+-        if ref_amp == 0:
+-            if agent_amp == 0:
+-                within += 1
+-            continue
+-        if abs(agent_amp - ref_amp) / abs(ref_amp) <= AMP_RELATIVE_TOLERANCE:
++        literal_amp = (literal_by_domain or {}).get(domain)
++        # Accept the reference basis or the prompt's literal basis (all Actions).
++        if _within(agent_amp, ref_amp) or (
++            literal_amp is not None and _within(agent_amp, literal_amp)
++        ):
+             within += 1
+ 
+     tolerance_ratio = (within / evaluated) if evaluated else 1.0
+@@ -202,9 +249,10 @@ def score_submission(
+     policy_reference_doc: Any,
+     exposure_agent_csv: str,
+     exposure_reference_csv: str,
++    literal_by_domain: dict[str, float | None] | None = None,
+ ) -> dict[str, Any]:
+     sub1 = score_policy_violations(policy_agent_doc, policy_reference_doc)
+-    sub2 = score_cross_domain(exposure_agent_csv, exposure_reference_csv)
++    sub2 = score_cross_domain(exposure_agent_csv, exposure_reference_csv, literal_by_domain)
+     sub1_score = 1.0 if sub1["passed"] else 0.0
+     sub2_score = 1.0 if sub2["passed"] else 0.0
+     overall = (sub1_score + sub2_score) / 2.0
+@@ -235,6 +283,7 @@ __all__ = [
+     "OVERALL_PRECISION_THRESHOLD",
+     "AMP_RELATIVE_TOLERANCE",
+     "AMP_COVERAGE_THRESHOLD",
++    "literal_amplification_by_domain",
+     "score_policy_violations",
+     "score_cross_domain",
+     "score_submission",

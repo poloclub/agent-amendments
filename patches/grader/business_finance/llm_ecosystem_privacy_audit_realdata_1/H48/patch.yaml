@@ -1,0 +1,18 @@
+id: G.llm_ecosystem_privacy_audit_realdata_1.H48
+title: H48 for llm_ecosystem_privacy_audit_realdata_1
+family: grader
+category: business_finance
+status: adopted
+introduced: '2026-11-11'
+tasks:
+- business_finance/llm_ecosystem_privacy_audit_realdata_1
+diffs:
+  default: patch.diff
+depends_on: []
+fixes:
+- id: H48
+  verdict: confirmed
+  finding: ''
+  fix: Accept amplification_factor on either basis the public text allows.
+defect: ''
+fix: Accept amplification_factor on either basis the public text allows.

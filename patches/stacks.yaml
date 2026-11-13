@@ -78,5 +78,6 @@ stacks:
       - G.fds_single_compartment_detector_reconstruction
       - G.atlas_outpost_graybox_navigation
       - G.butterfly_flap_animation
+      - G.llm_ecosystem_privacy_audit_realdata_1.H48
       - G.sec_10k_financial_parsing.H49
       - G.cost_optimization_1.H50
