@@ -21,6 +21,10 @@ stacks:
     description: P + VM recovery + compaction summary guard, without the contract layer.
     extends: P
     add: [P13, P14]
+  full_p4b:
+    description: P+CL+B with the P4b exec transport.
+    extends: full
+    add: [P4b]
   newarm:
     description: P+CL+B with P15, P19, P20 and CL7.
     extends: full

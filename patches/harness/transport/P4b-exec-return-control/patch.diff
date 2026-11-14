@@ -1,0 +1,148 @@
+diff --git a/ale_run/agents/ale_claw/harness/tools/tools_shell.py b/ale_run/agents/ale_claw/harness/tools/tools_shell.py
+index 22b8d8a..71b4df8 100644
+--- a/ale_run/agents/ale_claw/harness/tools/tools_shell.py
++++ b/ale_run/agents/ale_claw/harness/tools/tools_shell.py
+@@ -168,6 +168,85 @@ async def _p4_run_command(interface, command: str, timeout_s: int):
+                            returncode=result.get("return_code", 0))
+ 
+ 
++# P4b (ALE_P4B=1, with ALE_P4=1): keep P4's single REST post (no WebSocket
++# re-send) but give control back after at most 300 s. The command runs in the VM
++# as a tracked background job (setsid shell; stdout to /tmp/ale_p4b/<id>.log,
++# stderr to <id>.err, pid to <id>.pid, exit code to <id>.rc), capped by
++# `timeout` at the remaining agent wall so no job outlives the run.
++_P4B_RETURN_S = 300
++_P4B_DIR = "/tmp/ale_p4b"
++_P4B_T0 = time.monotonic()
++
++
++def _p4b_wall_remaining() -> int:
++    wall = int(os.environ.get("ALE_P4B_WALL_S") or os.environ.get("ALE_CL_WALL_S") or 7200)
++    return max(1, int(wall - (time.monotonic() - _P4B_T0)))
++
++
++async def _p4b_execute(interface, command: str, timeout_seconds: int) -> dict:
++    import uuid
++    jid = uuid.uuid4().hex[:12]
++    base = f"{_P4B_DIR}/{jid}"
++    log, errf, pidf, rcf = f"{base}.log", f"{base}.err", f"{base}.pid", f"{base}.rc"
++    emark = f"__ALE_P4B_STDERR_{jid}__"
++    eof = f"ALE_P4B_EOF_{jid}"
++    remaining = _p4b_wall_remaining()
++    launch = (
++        # The command goes into a file via a quoted heredoc (no quoting issues).
++        # Not base64: on the v1.1 image a `base64 -d` request takes the container down.
++        f"mkdir -p {_P4B_DIR}; cat > {base}.sh <<'{eof}'\n{command}\n{eof}\n"
++        # The job closes every inherited fd above 2 first: run_command children
++        # inherit the computer-server's sockets, and holding them keeps the
++        # launch request open until the job ends.
++        f"setsid bash -c 'for f in /proc/$$/fd/*; do n=${{f##*/}}; [ \"$n\" -gt 2 ] 2>/dev/null && eval \"exec $n>&-\"; done; "
++        f"echo $$ > {pidf}; timeout -k 10 {remaining} sh {base}.sh > {log} 2> {errf}; "
++        f"echo $? > {rcf}' < /dev/null > /dev/null 2>&1 & "
++        f"for i in 1 2 3 4 5 6 7 8 9 10; do [ -s {pidf} ] && break; sleep 0.1; done; cat {pidf}"
++    )
++    t0 = time.monotonic()
++    r = await _p4_run_command(interface, launch, 30)
++    pid = (getattr(r, "stdout", "") or "").strip().splitlines()[-1:] or ["?"]
++    pid = pid[0]
++    wait_s = max(1, min(int(timeout_seconds), _P4B_RETURN_S))
++    poll = (f"i=0; while [ ! -s {rcf} ] && [ $i -lt {wait_s * 2} ]; do sleep 0.5; i=$((i+1)); done; "
++            f"if [ -s {rcf} ]; then echo __RC__$(cat {rcf}); cat {log}; printf '{emark}\\n'; cat {errf}; "
++            f"else echo __RUNNING__; tail -n 20 {log}; fi")
++    r = await _p4_run_command(interface, poll, wait_s + 10)
++    out = getattr(r, "stdout", "") or ""
++    elapsed = time.monotonic() - t0
++    head, _, body = out.partition("\n")
++    if head.startswith("__RC__"):
++        try:
++            rc = int(head[6:].strip())
++        except ValueError:
++            rc = 1
++        so, _, se = body.partition(emark + "\n")
++        return {"_p4b_done": True, "stdout": so, "stderr": se, "returncode": rc}
++    tail = body
++    note = (
++        f"Still running after {int(elapsed)}s; the command was not killed and will not be re-run. "
++        f"pid {pid}. Output so far is in {log} (last 20 lines below); stderr goes to {errf}. "
++        f"Its exit code will be written to {rcf} when it finishes.\n"
++        f"Check whether it is running: kill -0 {pid} && echo running\n"
++        f"Read recent output: tail -n 50 {log}\n"
++        f"After it finishes: cat {rcf}; cat {log}; cat {errf}\n"
++        f"Wait: sleep N with N <= 290, then check again.\n"
++        f"Stop it: kill {pid}"
++    )
++    return {
++        "success": True,
++        "status": "running",
++        "message": note,
++        "pid": pid,
++        "elapsed_s": int(elapsed),
++        "log_path": log,
++        "rc_path": rcf,
++        "output_tail": tail,
++        "timed_out": False,
++        "duration_ms": int(elapsed * 1000),
++    }
++
++
+ # ---------------------------------------------------------------------------
+ # ExecTool
+ # ---------------------------------------------------------------------------
+@@ -274,26 +353,37 @@ class ExecTool(BaseTool):
+     ) -> dict:
+         wrapped = _wrap_with_cwd(command, cwd)
+         t0 = time.monotonic()
+-        try:
+-            coro = (_p4_run_command(self.interface, wrapped, timeout_seconds)
+-                    if os.environ.get("ALE_P4") == "1" else self.interface.run_command(wrapped))
+-            result = await asyncio.wait_for(
+-                coro,
+-                timeout=timeout_seconds,
+-            )
+-        except asyncio.TimeoutError:
+-            duration_ms = int((time.monotonic() - t0) * 1000)
+-            return {
+-                "success": False,
+-                "status": "failed",
+-                "error": (
+-                    f"Error: exec timed out after {timeout_seconds}s "
+-                    "(VM-side process may still be running)"
+-                ),
+-                "timed_out": True,
+-                "duration_ms": duration_ms,
+-                "cwd": cwd,
+-            }
++        if (os.environ.get("ALE_P4B") == "1" and os.environ.get("ALE_P4") == "1"
++                and getattr(self.interface, "rest_uri", None)):
++            res = await _p4b_execute(self.interface, wrapped, timeout_seconds)
++            if not res.pop("_p4b_done", False):
++                res["cwd"] = cwd
++                return res
++            from types import SimpleNamespace
++            result = SimpleNamespace(stdout=res["stdout"], stderr=res["stderr"], returncode=res["returncode"])
++        else:
++            result = None
++        if result is None:
++            try:
++                coro = (_p4_run_command(self.interface, wrapped, timeout_seconds)
++                        if os.environ.get("ALE_P4") == "1" else self.interface.run_command(wrapped))
++                result = await asyncio.wait_for(
++                    coro,
++                    timeout=timeout_seconds,
++                )
++            except asyncio.TimeoutError:
++                duration_ms = int((time.monotonic() - t0) * 1000)
++                return {
++                    "success": False,
++                    "status": "failed",
++                    "error": (
++                        f"Error: exec timed out after {timeout_seconds}s "
++                        "(VM-side process may still be running)"
++                    ),
++                    "timed_out": True,
++                    "duration_ms": duration_ms,
++                    "cwd": cwd,
++                }
+ 
+         duration_ms = int((time.monotonic() - t0) * 1000)
+         stdout_raw = getattr(result, "stdout", "") or ""
