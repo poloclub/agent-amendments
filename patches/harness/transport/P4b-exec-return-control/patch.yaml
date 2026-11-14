@@ -1,0 +1,17 @@
+id: P4b
+title: Exec returns control at 300 s while the command keeps running
+family: harness
+category: transport
+status: adopted
+introduced: '2026-11-14'
+flags:
+  ALE_P4B: 1 = on (with ALE_P4)
+diffs:
+  default: patch.diff
+depends_on:
+- P4
+conflicts_with: []
+defect: Under P4 a long foreground command holds the agent until it finishes; the agent cannot inspect
+  or stop it, and inherited descriptors keep detached children attached.
+fix: Return control at 300 s with the command still running (no re-send), report how to poll it, and close
+  inherited file descriptors. Used as the patched arm for the hosted-API models.
