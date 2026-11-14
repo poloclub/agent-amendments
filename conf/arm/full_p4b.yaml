@@ -1,0 +1,12 @@
+# P+CL+B with P4 replaced by P4b: control returns to the agent at 300 s while the
+# command keeps running, with no re-send and inherited descriptors closed.
+# The patched arm for the hosted-API models and later local-model runs.
+defaults:
+  - full
+  - _self_
+name: full_p4b
+label: P+CL+B (P4b)
+stack: full_p4b
+description: P+CL+B with the P4b exec transport.
+env:
+  ALE_P4B: "1"

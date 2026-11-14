@@ -1,0 +1,11 @@
+# @package _global_
+# Post-study candidates against P+CL+B, seed 1: compaction guard (P14), P4b transport,
+# the four-patch NewArm, and B3.
+study: candidates
+task: all
+hydra:
+  mode: MULTIRUN
+  sweeper:
+    params:
+      arm: full,full_p14,full_p4b,newarm,full_b3
+      seed: 1
