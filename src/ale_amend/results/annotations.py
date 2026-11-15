@@ -26,6 +26,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Iterable
 
 import yaml
 
@@ -54,3 +55,24 @@ def load(path: str | Path | None) -> dict[str, list[Annotation]]:
     return out
 
 
+def zero_star_candidates(loop_rows: Iterable[dict], threshold: float = 0.5,
+                         review_margin: float = 0.10) -> list[dict]:
+    """Rows of the loop_budget signal that meet (or nearly meet) the 0* rule."""
+    out = []
+    for r in loop_rows:
+        try:
+            score = float(r.get("score"))
+            share = float(r.get("loop_share_of_remaining"))
+        except (TypeError, ValueError):
+            continue
+        if score != 0 or str(r.get("loop_found")).lower() not in ("true", "1"):
+            continue
+        missing = [m for m in str(r.get("missing_final") or "").split(";") if m]
+        mid_work = bool(r.get("last_exec_before_loop"))
+        if not (missing and mid_work):
+            continue
+        if share > threshold + review_margin:
+            out.append({**r, "proposal": "zero_star"})
+        elif share >= threshold - review_margin:
+            out.append({**r, "proposal": "review"})
+    return out
