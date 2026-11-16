@@ -1,0 +1,28 @@
+# MiniMax-M3.1-Flash, tensor-parallel 4, served from a digest-pinned vLLM image.
+# Set MM_IMAGE to that image (repo@sha256:...) before serving.
+_target_: ale_amend.models.vllm.VLLMEndpoint
+name: minimax_m3_1_flash
+model_id: openai/MiniMax-M3.1-Flash
+served_name: MiniMax-M3.1-Flash
+port: 19001
+proxy_port: 19003
+container_image: ${oc.env:MM_IMAGE,null}
+checkpoint:
+  source: huggingface
+  repo_id: MiniMaxAI/MiniMax-M3.1-Flash
+  revision: ce7f4df87d2e05262f5775f373dac4772f134041
+serve_env:
+  VLLM_FLOAT32_MATMUL_PRECISION: high
+serve_args: [--trust-remote-code, --tensor-parallel-size, "4", --max-model-len, "131072",
+             --gpu-memory-utilization, "0.93", --block-size, "128", --disable-hybrid-kv-cache-manager,
+             --kv-cache-dtype, auto, --limit-mm-per-prompt, '{"image":20,"video":0}',
+             --reasoning-parser, minimax_m3, --enable-auto-tool-choice, --tool-call-parser, minimax_m3,
+             --seed, "1"]
+agent_config:
+  thinking_level: high
+  gui_thinking_level: high
+  vision_thinking_level: high
+  extra_generation_kwargs:
+    temperature: 1.0
+    top_p: 0.95
+adapters: []
