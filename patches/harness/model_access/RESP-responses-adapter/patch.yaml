@@ -1,0 +1,17 @@
+id: RESP
+title: Responses-API adapter for models without chat-completions support
+family: harness
+category: model_access
+status: infrastructure
+introduced: '2026-11-17'
+flags:
+  ALE_G61_RESPONSES: 1 = on
+diffs:
+  full_p4b: patch.full_p4b.diff
+  U: patch.U.diff
+depends_on: []
+conflicts_with: []
+defect: A hosted model that rejects reasoning parameters on chat completions cannot run the main loop
+  or the general subagent.
+fix: Route the main loop and the general subagent through `/v1/responses` with the effort level. Applied
+  identically to both arms of the comparison.
