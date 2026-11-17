@@ -1,0 +1,22 @@
+# Gemma 4 31B (dense), bf16, served by vLLM.
+_target_: ale_amend.models.vllm.VLLMEndpoint
+name: gemma4_31b
+model_id: openai/gemma4-31b
+served_name: gemma4-31b
+port: 19150
+proxy_port: null
+checkpoint:
+  source: huggingface
+  repo_id: null            # Hugging Face snapshot pinned by revision (repo id: docs/run/models.md)
+  revision: fe7afdce63e4e0a8f060e1f30ed6082cc99ec2c7
+serve_args: [--seed, "1", --dtype, bfloat16, --max-model-len, "65536", --gpu-memory-utilization, "0.90",
+             --max-num-seqs, "2", --enable-auto-tool-choice, --tool-call-parser, gemma4,
+             --reasoning-parser, gemma4, --enforce-eager]
+agent_config:
+  thinking_level: high
+  gui_thinking_level: high
+  vision_thinking_level: high
+  extra_generation_kwargs:
+    temperature: 1.0
+    top_p: 0.95
+adapters: []
