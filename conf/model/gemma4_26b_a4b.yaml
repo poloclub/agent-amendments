@@ -1,0 +1,22 @@
+# Gemma 4 26B-A4B (mixture of experts), served by vLLM.
+_target_: ale_amend.models.vllm.VLLMEndpoint
+name: gemma4_26b_a4b
+model_id: openai/gemma4-26b
+served_name: gemma4-26b
+port: 19153
+proxy_port: null
+checkpoint:
+  source: huggingface
+  repo_id: null            # Hugging Face snapshot pinned by revision (repo id: docs/run/models.md)
+  revision: 8c3be456947020ed8829eaa9687ff9aa7d355fd2
+serve_args: [--seed, "1", --dtype, bfloat16, --max-model-len, "65536", --gpu-memory-utilization, "0.90",
+             --max-num-seqs, "2", --enable-auto-tool-choice, --tool-call-parser, gemma4,
+             --reasoning-parser, gemma4, --enforce-eager]
+agent_config:
+  thinking_level: high
+  gui_thinking_level: high
+  vision_thinking_level: high
+  extra_generation_kwargs:
+    temperature: 1.0
+    top_p: 0.95
+adapters: []
