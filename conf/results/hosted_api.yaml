@@ -1,0 +1,5 @@
+# Hosted-API models: unpatched vs P+CL+B with the P4b transport.
+baseline: U
+treatment: full_p4b
+seed_cap: 5
+gain_threshold: 0.03

@@ -1,0 +1,11 @@
+# @package _global_
+# Hosted-API models: U vs P+CL+B with the P4b transport, seeds 1-2.
+#   ale-amend run +experiment=hosted_api model=gpt61_terra
+study: hosted_api
+task: all
+hydra:
+  mode: MULTIRUN
+  sweeper:
+    params:
+      arm: U,full_p4b
+      seed: 1,2
