@@ -1,0 +1,341 @@
+diff --git a/ale_run/agents/ale_claw/harness/model/helper_runtime.py b/ale_run/agents/ale_claw/harness/model/helper_runtime.py
+index 6928555..c776267 100644
+--- a/ale_run/agents/ale_claw/harness/model/helper_runtime.py
++++ b/ale_run/agents/ale_claw/harness/model/helper_runtime.py
+@@ -67,10 +67,11 @@ async def call_helper_model(
+             tool_calls=_extract_responses_tool_calls(payload.get("output", [])),
+         )
+ 
++    from . import responses_adapter as _g61
+     kwargs = {
+         "model": resolved.model,
+         "messages": messages,
+-        "max_tokens": max_tokens,
++        **_g61.chat_token_kwargs(resolved.model, max_tokens),
+         "temperature": temperature,
+         **(thinking_params or {}),
+         **connection_kwargs,
+@@ -84,7 +85,10 @@ async def call_helper_model(
+     if resolved.model.startswith("openai/") and os.environ.get("ALE_P2") == "1" and not _strap.active():
+         kwargs.pop("reasoning_effort", None)
+         kwargs["drop_params"] = True
+-    response = await litellm.acompletion(**kwargs)
++    if _g61.chat_helper_active(resolved.model):
++        response = await _g61.acall_chat_compat(kwargs, headroom=_g61.HELPER_REASONING_HEADROOM)
++    else:
++        response = await litellm.acompletion(**kwargs)
+     record_helper_usage(response, model=resolved.model, purpose=purpose)
+     choice = response.choices[0]
+     return HelperCallResult(
+diff --git a/ale_run/agents/ale_claw/harness/model/model_config.py b/ale_run/agents/ale_claw/harness/model/model_config.py
+index 79da9bc..2467c0a 100644
+--- a/ale_run/agents/ale_claw/harness/model/model_config.py
++++ b/ale_run/agents/ale_claw/harness/model/model_config.py
+@@ -228,10 +228,21 @@ def resolve_model(model: str | ResolvedModel) -> ResolvedModel:
+         action_format=config.action_format,
+         transcript_api_label=transcript_api_label,
+         helper_transport_defaults=helper_transport_defaults,
+-        context_window=config.context_window or _lookup_context_window(model),
++        context_window=config.context_window or _g61_pinned_window(model) or _lookup_context_window(model),
+     )
+ 
+ 
++# Window pin, shared by both arms (2026-11-18): litellm's model info reports 922,000 input tokens for
++# gpt-6.1-terra; pin the 262,144 window used for this pilot so U compacts at the same 0.80 x window as P4b
++# (whose P3 strap already overrides to 262,144). Shared by both arms; nothing else changes.
++_G61_PINNED_WINDOWS = {"gpt-6.1-terra": 262144}
++
++
++def _g61_pinned_window(model: str) -> int | None:
++    name = str(model).split("/")[-1].lower()
++    return _G61_PINNED_WINDOWS.get(name)
++
++
+ def register_model_config(pattern: str, config: ModelConfig) -> None:
+     """Register a new model config at the front of the registry.
+ 
+diff --git a/ale_run/agents/ale_claw/harness/model/responses_adapter.py b/ale_run/agents/ale_claw/harness/model/responses_adapter.py
+index 99dc335..da34d90 100644
+--- a/ale_run/agents/ale_claw/harness/model/responses_adapter.py
++++ b/ale_run/agents/ale_claw/harness/model/responses_adapter.py
+@@ -75,7 +75,8 @@ def active(model: str, api_kwargs: Dict[str, Any]) -> bool:
+         os.environ.get("ALE_G61_RESPONSES") == "1"
+         and isinstance(model, str)
+         and model.lower().startswith("openai/")
+-        and effort_of(api_kwargs) is not None
++        # G61e: tools requests without an effort (GUI subagent) also go to /v1/responses (no reasoning block)
++        and (effort_of(api_kwargs) is not None or bool(api_kwargs.get("tools")))
+     )
+ 
+ 
+@@ -134,8 +135,32 @@ def _reasoning_inputs(msg: Dict[str, Any]) -> List[Dict[str, Any]]:
+     return out
+ 
+ 
++# G61d (2026-11-18): OpenAI rejects any input string > 1,048,576 chars ("string_above_max_length").
++# A model can emit tool-call arguments padded past that (one run: 1.79 MB of whitespace around valid
++# JSON); replaying them verbatim crashed the run. Only oversized arguments are touched; normal ones stay
++# byte-identical.
++MAX_INPUT_STRING = 1048576
++OVERSIZE_STUB = '{"_g61_error":"tool-call arguments exceeded 1 MiB and were dropped"}'
++OVERSIZE_OUTPUT_PREFIX = ("Error: the arguments of this tool call exceeded 1 MiB and were dropped from the "
++                          "conversation history; the call ran with the original arguments. Output follows.\n")
++
++
++def _fit_arguments(args: str) -> tuple:
++    """-> (arguments to replay, dropped?)"""
++    if len(args) <= MAX_INPUT_STRING:
++        return args, False
++    try:
++        compact = json.dumps(json.loads(args), separators=(",", ":"), ensure_ascii=False)
++        if len(compact) <= MAX_INPUT_STRING:
++            return compact, False
++    except Exception:
++        pass
++    return OVERSIZE_STUB, True
++
++
+ def chat_to_input(chat_messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+     items: List[Dict[str, Any]] = []
++    dropped: set = set()
+     for m in chat_messages:
+         role = m.get("role")
+         if role in ("system", "developer", "user"):
+@@ -154,12 +179,17 @@ def chat_to_input(chat_messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+                 args = f.get("arguments", "{}")
+                 if not isinstance(args, str):
+                     args = json.dumps(args)
++                args, was_dropped = _fit_arguments(args)
++                if was_dropped:
++                    dropped.add(tc.get("id") or "call_1")
+                 items.append({"type": "function_call", "call_id": tc.get("id") or "call_1",
+                               "name": f.get("name", ""), "arguments": args})
+         elif role == "tool":
+             c = m.get("content", "")
+             if not isinstance(c, str):
+                 c = json.dumps(c)
++            if (m.get("tool_call_id") or "call_1") in dropped:
++                c = OVERSIZE_OUTPUT_PREFIX + c
+             items.append({"type": "function_call_output",
+                           "call_id": m.get("tool_call_id") or "call_1", "output": c})
+     return items
+@@ -167,17 +197,19 @@ def chat_to_input(chat_messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+ 
+ def build_request(api_kwargs: Dict[str, Any], chat_tools: Optional[List[Dict[str, Any]]]) -> Dict[str, Any]:
+     model = api_kwargs["model"].split("/", 1)[1]
+-    reasoning: Dict[str, Any] = {"effort": effort_of(api_kwargs)}
+-    summary = os.environ.get("ALE_G61_REASONING_SUMMARY", "")
+-    if summary:
+-        reasoning["summary"] = summary
++    eff = effort_of(api_kwargs)
+     body: Dict[str, Any] = {
+         "model": model,
+         "input": chat_to_input(api_kwargs.get("messages") or []),
+-        "reasoning": reasoning,
+         "store": False,
+-        "include": ["reasoning.encrypted_content"],
+     }
++    if eff:  # G61b: helper calls without an effort (analyze_image) send no reasoning block
++        reasoning: Dict[str, Any] = {"effort": eff}
++        summary = os.environ.get("ALE_G61_REASONING_SUMMARY", "")
++        if summary:
++            reasoning["summary"] = summary
++        body["reasoning"] = reasoning
++        body["include"] = ["reasoning.encrypted_content"]
+     tools = _tools(chat_tools)
+     if tools:
+         body["tools"] = tools
+@@ -261,6 +293,14 @@ def convert_usage(u: Dict[str, Any]) -> Dict[str, Any]:
+ # call
+ # ---------------------------------------------------------------------------
+ 
++def _upstream_timeout() -> float:
++    try:
++        import litellm
++        return float(getattr(litellm, "request_timeout", None) or 6000.0)
++    except Exception:
++        return 6000.0
++
++
+ async def acall(api_kwargs: Dict[str, Any], chat_tools: Optional[List[Dict[str, Any]]]) -> Dict[str, Any]:
+     """POST /v1/responses; returns {"output": [...], "usage": {...}, "_raw": dict}."""
+     import openai  # same SDK litellm uses underneath
+@@ -268,14 +308,28 @@ async def acall(api_kwargs: Dict[str, Any], chat_tools: Optional[List[Dict[str,
+     body = build_request(api_kwargs, chat_tools)
+     base = api_kwargs.get("api_base") or api_kwargs.get("base_url") or os.environ.get("OPENAI_BASE_URL")
+     key = api_kwargs.get("api_key") or os.environ.get("OPENAI_API_KEY") or "g61-dummy"
+-    kw: Dict[str, Any] = {"api_key": key, "timeout": float(api_kwargs.get("timeout") or 600)}
++    # G61e: wait as long as upstream litellm does (api_kwargs timeout, else litellm.request_timeout = 6000 s).
++    # SDK retries are off; we retry only upstream 5xx (incl. 524), never a client timeout, so a slow call is
++    # never resent while its first attempt is still running upstream.
++    kw: Dict[str, Any] = {"api_key": key, "timeout": float(api_kwargs.get("timeout") or _upstream_timeout()),
++                          "max_retries": 0}
+     if base:
+         kw["base_url"] = base
+-    if api_kwargs.get("num_retries") is not None:
+-        kw["max_retries"] = int(api_kwargs["num_retries"])
++    retries = int(api_kwargs["num_retries"]) if api_kwargs.get("num_retries") is not None else 2
+     client = openai.AsyncOpenAI(**kw)
+     try:
+-        resp = await client.responses.create(**body)
++        attempt = 0
++        while True:
++            try:
++                resp = await client.responses.create(**body)
++                break
++            except openai.APIStatusError as e:
++                if getattr(e, "status_code", 0) >= 500 and attempt < retries:
++                    attempt += 1
++                    import asyncio as _aio
++                    await _aio.sleep(min(0.5 * (2 ** attempt), 8.0))
++                    continue
++                raise
+     finally:
+         await client.close()
+     raw = resp.model_dump() if hasattr(resp, "model_dump") else dict(resp)
+@@ -290,10 +344,17 @@ async def acall(api_kwargs: Dict[str, Any], chat_tools: Optional[List[Dict[str,
+ 
+ def helper_active(model: str, kwargs: Dict[str, Any]) -> bool:
+     """Helper calls go through Responses only when they send tools (the rejected case)."""
+-    return bool(kwargs.get("tools")) and active(model, kwargs)
++    # G61e: general subagent keeps the v2 gate (tools AND effort); only the main-loop predict_step path
++    # (used by the GUI subagent) routes tools-without-effort.
++    return bool(kwargs.get("tools")) and effort_of(kwargs) is not None and active(model, kwargs)
++
+ 
++# G61c (2026-11-17): reasoning tokens count against max_output_tokens; helper calls (compaction, analyze_image)
++# add this headroom on top of their visible-token cap so reasoning cannot consume the whole budget.
++HELPER_REASONING_HEADROOM = 8192
+ 
+-async def acall_chat_compat(kwargs: Dict[str, Any]) -> Any:
++
++async def acall_chat_compat(kwargs: Dict[str, Any], headroom: int = 0) -> Any:
+     """Call /v1/responses for a litellm.acompletion-style kwargs dict and return an object
+     shaped like a litellm chat response (choices[0].message.{content,tool_calls,
+     reasoning_details}, usage dict, _hidden_params) so helper loops consume it unchanged.
+@@ -301,6 +362,11 @@ async def acall_chat_compat(kwargs: Dict[str, Any]) -> Any:
+     assistant message the helper appends, and chat_to_input replays them next turn."""
+     from types import SimpleNamespace as NS
+ 
++    if headroom:
++        n = kwargs.get("max_completion_tokens") or kwargs.get("max_tokens")
++        if n:
++            kwargs = {k: v for k, v in kwargs.items() if k not in ("max_tokens", "max_completion_tokens")}
++            kwargs["max_completion_tokens"] = int(n) + int(headroom)
+     res = await acall(kwargs, kwargs.get("tools"))
+     texts: List[str] = []
+     calls: List[Any] = []
+@@ -321,5 +387,20 @@ async def acall_chat_compat(kwargs: Dict[str, Any]) -> Any:
+              tool_calls=calls or None, reasoning_details=details or None,
+              reasoning_content="\n".join(rtext) if rtext else None, provider_specific_fields=None)
+     raw = res.get("_raw") or {}
+-    return NS(choices=[NS(index=0, message=msg, finish_reason="tool_calls" if calls else "stop")],
++    incomplete = (raw.get("incomplete_details") or {}).get("reason") if raw.get("status") == "incomplete" else None
++    fr = "tool_calls" if calls else ("length" if incomplete == "max_output_tokens" else "stop")
++    return NS(choices=[NS(index=0, message=msg, finish_reason=fr)], incomplete_reason=incomplete,
+               usage=res["usage"], _hidden_params={}, model=raw.get("model"), id=raw.get("id"))
++
++
++# G61b (2026-11-17): gpt-6.1-terra rejects max_tokens on /v1/chat/completions ("use max_completion_tokens"),
++# and litellm rejects reasoning_effort for it locally. Helper chat calls (compaction via call_helper_model,
++# analyze_image, click helper) therefore go through acall_chat_compat (Responses) when chat_helper_active().
++def chat_helper_active(model: str) -> bool:
++    return os.environ.get("ALE_G61_RESPONSES") == "1" and str(model).startswith("openai/")
++
++
++def chat_token_kwargs(model: str, n: int) -> Dict[str, Any]:
++    if os.environ.get("ALE_G61_RESPONSES") == "1" and str(model).startswith("openai/"):
++        return {"max_completion_tokens": n}
++    return {"max_tokens": n}
+diff --git a/ale_run/agents/ale_claw/harness/model/unified_loop.py b/ale_run/agents/ale_claw/harness/model/unified_loop.py
+index f035a68..dd2f9fe 100644
+--- a/ale_run/agents/ale_claw/harness/model/unified_loop.py
++++ b/ale_run/agents/ale_claw/harness/model/unified_loop.py
+@@ -723,12 +723,13 @@ class UnifiedAgentConfig(AsyncAgentConfig):
+             }
+         ]
+ 
++        from . import responses_adapter as _g61_cr
+         api_kwargs: Dict[str, Any] = {
+             "model": model,
+             "messages": messages,
+             "tools": [click_tool],
+             "stream": False,
+-            "max_tokens": 200,
++            **_g61_cr.chat_token_kwargs(model, 200),
+             **model_generation_kwargs(model, model, kwargs),
+         }
+         # Pass through api_key/api_base if provided
+@@ -736,7 +737,8 @@ class UnifiedAgentConfig(AsyncAgentConfig):
+             if k in kwargs and kwargs[k] is not None:
+                 api_kwargs[k] = kwargs[k]
+ 
+-        response = await litellm.acompletion(**api_kwargs)
++        response = (await _g61_cr.acall_chat_compat(api_kwargs) if _g61_cr.chat_helper_active(model)
++                    else await litellm.acompletion(**api_kwargs))
+         result = _convert_response_to_output(response)
+ 
+         for item in result.get("output", []):
+diff --git a/ale_run/agents/ale_claw/harness/tools/analyze_image.py b/ale_run/agents/ale_claw/harness/tools/analyze_image.py
+index 68072de..8349ee2 100644
+--- a/ale_run/agents/ale_claw/harness/tools/analyze_image.py
++++ b/ale_run/agents/ale_claw/harness/tools/analyze_image.py
+@@ -299,14 +299,26 @@ class AnalyzeImageTool(BaseTool):
+ 
+         # Call VLM
+         try:
+-            response = await litellm.acompletion(
++            from ..model import responses_adapter as _g61
++            _kw = dict(
+                 model=self.model,
+                 messages=messages,
+-                max_tokens=1024,
++                **_g61.chat_token_kwargs(self.model, 1024),
+                 timeout=60,
+                 **self.thinking_params,
+                 **{k: v for k, v in {"api_key": self.api_key, "api_base": self.api_base}.items() if v is not None},
+             )
++            if _g61.chat_helper_active(self.model):
++                response = await _g61.acall_chat_compat(_kw, headroom=_g61.HELPER_REASONING_HEADROOM)
++                record_helper_usage(response, model=self.model, purpose="vision")
++                text = (response.choices[0].message.content or "").strip()
++                why = getattr(response, "incomplete_reason", None)
++                if not text:  # G61c: never hand the agent a bare None
++                    return f"Error: image analysis returned no text (incomplete: {why or 'empty response'})"
++                if response.choices[0].finish_reason == "length":
++                    text += "\n[truncated]"
++                return text
++            response = await litellm.acompletion(**_kw)
+             record_helper_usage(response, model=self.model, purpose="vision")
+             return response.choices[0].message.content
+         except Exception as e:
+diff --git a/ale_run/environments/providers/docker.py b/ale_run/environments/providers/docker.py
+index 7e1dbb6..5ec2096 100644
+--- a/ale_run/environments/providers/docker.py
++++ b/ale_run/environments/providers/docker.py
+@@ -94,6 +94,8 @@ class DockerProviderConfig:
+     # fuse-overlayfs I/O at high concurrency.
+     enable_dind: bool = False
+     image_revision: str | None = None
++    # Deny-list: hostnames resolved to 0.0.0.0 inside the container (docker --add-host)
++    extra_hosts: tuple = ()
+ 
+ 
+ def _build_provider_config(raw: dict[str, Any]) -> DockerProviderConfig:
+@@ -119,6 +121,7 @@ def _build_provider_config(raw: dict[str, Any]) -> DockerProviderConfig:
+         privileged=bool(raw.get("privileged") or False),
+         image_ref=str(raw.get("image_ref") or ""),
+         enable_dind=bool(raw.get("enable_dind") or False),
++        extra_hosts=tuple(str(h) for h in (raw.get("deny_hosts") or [])),
+         image_revision=image_revision,
+     )
+ 
+@@ -299,6 +302,8 @@ class DockerProvider(Provider):
+             # The image entrypoint starts X and CUA; --init only reaps processes.
+             "--entrypoint", image.docker_entrypoint,
+         ]
++        for _h in self._cfg.extra_hosts:
++            run_args[2:2] = [f"--add-host={_h}:0.0.0.0"]
+         if self._cfg.privileged:
+             # Needed for tasks whose eval runs nested Docker; under rootless
+             # docker the privileged container's root is still user-ns-bounded.

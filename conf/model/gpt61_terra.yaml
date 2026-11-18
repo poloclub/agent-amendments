@@ -1,0 +1,18 @@
+# GPT-6.1 Terra (hosted API), effort high in both arms. The model needs the Responses
+# API for the main loop and helpers, so two model-access adapters are added to the
+# stack in BOTH arms (U and patched): RESP (v2 adapter) and RESP2 (v3.5 slate fixes:
+# pinned 262,144 window, oversized-argument trimming, helper token headroom, upstream
+# timeout parity, and the deny-host list). Both arms carry them, so the comparison is unaffected.
+_target_: ale_amend.models.api.APIEndpoint
+name: gpt61_terra
+provider: openai
+model_id: openai/gpt-6.1-terra
+proxy_port: 18903
+api_key_env: null
+effort: high
+checkpoint: {source: api}
+agent_config:
+  thinking_level: high
+adapters: [RESP, RESP2]
+env:
+  ALE_G61_RESPONSES: "1"   # routes the main loop and helpers through the Responses adapter

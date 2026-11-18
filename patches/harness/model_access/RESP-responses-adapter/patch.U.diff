@@ -1,0 +1,374 @@
+diff --git a/ale_run/agents/ale_claw/harness/model/responses_adapter.py b/ale_run/agents/ale_claw/harness/model/responses_adapter.py
+new file mode 100644
+index 0000000..99dc335
+--- /dev/null
++++ b/ale_run/agents/ale_claw/harness/model/responses_adapter.py
+@@ -0,0 +1,325 @@
++"""G61 model-access adapter: main-loop transport over the OpenAI Responses API.
++
++Shared verbatim by both arms (the unpatched and the patched tree). It is a
++model-access change, not a harness patch: it only changes HOW the main-loop
++request reaches OpenAI, never what the harness decides.
++
++Why: OpenAI reasoning models reject an explicit reasoning effort combined with
++function tools on /v1/chat/completions ("use /v1/responses or set
++reasoning_effort to 'none'"; GPT-6.1 Terra docs: "Tool calling requires the
++Responses API"). The unified loop sends chat completions, so before this adapter
++every GPT run had to omit the effort.
++
++Active only when ALL hold:
++  * env ALE_G61_RESPONSES == "1"
++  * the model string starts with "openai/"
++  * the main-loop kwargs carry an effort (``reasoning_effort`` or ``reasoning.effort``)
++Otherwise the caller keeps its chat-completions path unchanged.
++
++What it preserves:
++  * input: built from the SAME chat messages the chat path would send (after the
++    loop's conversion, ordering and cache-marker pass), so compaction, P/CL/B
++    behaviour and tool results feed in unchanged.
++  * tools: chat ``{"type":"function","function":{...}}`` -> Responses
++    ``{"type":"function","name","description","parameters"}``.
++  * reasoning carry-over (stateless, store=false): the request asks for
++    ``include=["reasoning.encrypted_content"]``; each returned reasoning item is
++    kept in the harness history as ``reasoning_details`` entries of type
++    ``openai.responses.reasoning`` (id + encrypted_content + summary) and replayed
++    as Responses ``reasoning`` input items ahead of that turn's message/tool calls.
++  * output: converted to the same item shapes the chat path produced (reasoning,
++    message/output_text, function_call), so the agent loop is unaffected.
++  * usage: Responses names (input_tokens, output_tokens, input_tokens_details.
++    cached_tokens, output_tokens_details.reasoning_tokens) plus the chat aliases
++    (prompt_tokens, completion_tokens, prompt_tokens_details,
++    completion_tokens_details) that downstream accounting reads.
++  * errors: raised as the OpenAI SDK exception (its str carries the API message,
++    so the loop's context-overflow detection still matches). Retries/timeouts use
++    the same OpenAI SDK client semantics litellm uses (max_retries default 2,
++    timeout from kwargs or 600 s).
++
++Knobs (identical in both arms): ALE_G61_REASONING_SUMMARY ("" = no summary field;
++otherwise sent as reasoning.summary).
++"""
++
++from __future__ import annotations
++
++import json
++import os
++from typing import Any, Dict, List, Optional
++
++REASONING_DETAIL_TYPE = "openai.responses.reasoning"
++
++# chat-completions kwargs that have a direct Responses equivalent or are transport-only
++_DROP_KEYS = {
++    "model", "messages", "tools", "stream", "num_retries", "reasoning_effort",
++    "reasoning", "allowed_openai_params", "api_key", "api_base", "base_url",
++    "timeout", "max_tokens", "max_completion_tokens", "tool_choice",
++    "parallel_tool_calls", "extra_headers", "drop_params",
++}
++# kwargs forwarded unchanged when present
++_PASS_KEYS = ("temperature", "top_p", "metadata", "user", "seed")
++
++
++def effort_of(api_kwargs: Dict[str, Any]) -> Optional[str]:
++    e = api_kwargs.get("reasoning_effort")
++    if not e:
++        r = api_kwargs.get("reasoning")
++        if isinstance(r, dict):
++            e = r.get("effort")
++    return e or None
++
++
++def active(model: str, api_kwargs: Dict[str, Any]) -> bool:
++    return (
++        os.environ.get("ALE_G61_RESPONSES") == "1"
++        and isinstance(model, str)
++        and model.lower().startswith("openai/")
++        and effort_of(api_kwargs) is not None
++    )
++
++
++# ---------------------------------------------------------------------------
++# request building
++# ---------------------------------------------------------------------------
++
++def _tools(chat_tools: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
++    out = []
++    for t in chat_tools or []:
++        if t.get("type") == "function" and isinstance(t.get("function"), dict):
++            f = t["function"]
++            d = {"type": "function", "name": f.get("name", "")}
++            if f.get("description") is not None:
++                d["description"] = f["description"]
++            d["parameters"] = f.get("parameters") or {"type": "object", "properties": {}}
++            if "strict" in f:
++                d["strict"] = f["strict"]
++            out.append(d)
++        else:
++            out.append(t)
++    return out
++
++
++def _content_blocks(content: Any, role: str) -> Any:
++    if not isinstance(content, list):
++        return "" if content is None else content
++    out = []
++    for b in content:
++        if not isinstance(b, dict):
++            continue
++        t = b.get("type")
++        if t in ("text", "input_text", "output_text"):
++            out.append({"type": "output_text" if role == "assistant" else "input_text",
++                        "text": b.get("text", "")})
++        elif t == "image_url":
++            iu = b.get("image_url")
++            url = iu.get("url") if isinstance(iu, dict) else iu
++            if url:
++                out.append({"type": "input_image", "image_url": url})
++        elif t == "input_image":
++            if b.get("image_url"):
++                out.append({"type": "input_image", "image_url": b["image_url"]})
++    return out
++
++
++def _reasoning_inputs(msg: Dict[str, Any]) -> List[Dict[str, Any]]:
++    out = []
++    for d in msg.get("reasoning_details") or []:
++        if isinstance(d, dict) and d.get("type") == REASONING_DETAIL_TYPE and d.get("encrypted_content"):
++            item = {"type": "reasoning", "summary": d.get("summary") or [],
++                    "encrypted_content": d["encrypted_content"]}
++            if d.get("id"):
++                item["id"] = d["id"]
++            out.append(item)
++    return out
++
++
++def chat_to_input(chat_messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
++    items: List[Dict[str, Any]] = []
++    for m in chat_messages:
++        role = m.get("role")
++        if role in ("system", "developer", "user"):
++            items.append({"role": role, "content": _content_blocks(m.get("content"), role)})
++        elif role == "assistant":
++            items.extend(_reasoning_inputs(m))
++            c = m.get("content")
++            if isinstance(c, str) and c:
++                items.append({"role": "assistant", "content": c})
++            elif isinstance(c, list):
++                blocks = _content_blocks(c, "assistant")
++                if blocks:
++                    items.append({"role": "assistant", "content": blocks})
++            for tc in m.get("tool_calls") or []:
++                f = tc.get("function") or {}
++                args = f.get("arguments", "{}")
++                if not isinstance(args, str):
++                    args = json.dumps(args)
++                items.append({"type": "function_call", "call_id": tc.get("id") or "call_1",
++                              "name": f.get("name", ""), "arguments": args})
++        elif role == "tool":
++            c = m.get("content", "")
++            if not isinstance(c, str):
++                c = json.dumps(c)
++            items.append({"type": "function_call_output",
++                          "call_id": m.get("tool_call_id") or "call_1", "output": c})
++    return items
++
++
++def build_request(api_kwargs: Dict[str, Any], chat_tools: Optional[List[Dict[str, Any]]]) -> Dict[str, Any]:
++    model = api_kwargs["model"].split("/", 1)[1]
++    reasoning: Dict[str, Any] = {"effort": effort_of(api_kwargs)}
++    summary = os.environ.get("ALE_G61_REASONING_SUMMARY", "")
++    if summary:
++        reasoning["summary"] = summary
++    body: Dict[str, Any] = {
++        "model": model,
++        "input": chat_to_input(api_kwargs.get("messages") or []),
++        "reasoning": reasoning,
++        "store": False,
++        "include": ["reasoning.encrypted_content"],
++    }
++    tools = _tools(chat_tools)
++    if tools:
++        body["tools"] = tools
++    mot = api_kwargs.get("max_completion_tokens") or api_kwargs.get("max_tokens")
++    if mot:
++        body["max_output_tokens"] = int(mot)
++    tc = api_kwargs.get("tool_choice")
++    if isinstance(tc, str):
++        body["tool_choice"] = tc
++    elif isinstance(tc, dict) and isinstance(tc.get("function"), dict):
++        body["tool_choice"] = {"type": "function", "name": tc["function"].get("name")}
++    if api_kwargs.get("parallel_tool_calls") is not None:
++        body["parallel_tool_calls"] = api_kwargs["parallel_tool_calls"]
++    for k in _PASS_KEYS:
++        if api_kwargs.get(k) is not None:
++            body[k] = api_kwargs[k]
++    return body
++
++
++def dropped_keys(api_kwargs: Dict[str, Any]) -> List[str]:
++    return sorted(k for k, v in api_kwargs.items()
++                  if v is not None and k not in _DROP_KEYS and k not in _PASS_KEYS)
++
++
++# ---------------------------------------------------------------------------
++# response conversion
++# ---------------------------------------------------------------------------
++
++def convert_output(resp: Dict[str, Any]) -> Dict[str, Any]:
++    """Responses output -> harness items. All reasoning items of one response are merged
++    into ONE reasoning item (one entry per original item in ``reasoning_details``, order
++    kept), so the history gains one assistant reasoning turn per response, as on the chat path."""
++    out: List[Dict[str, Any]] = []
++    merged: Optional[Dict[str, Any]] = None
++    texts: List[str] = []
++    for it in resp.get("output") or []:
++        t = it.get("type")
++        if t == "reasoning":
++            summary = [s for s in (it.get("summary") or []) if isinstance(s, dict)]
++            text = "\n".join(s.get("text", "") for s in summary if s.get("type") == "summary_text")
++            detail = {"type": REASONING_DETAIL_TYPE, "id": it.get("id"),
++                      "encrypted_content": it.get("encrypted_content"), "summary": summary}
++            if merged is None:
++                merged = {"type": "reasoning", "summary": [], "reasoning_details": []}
++                out.append(merged)
++            merged["reasoning_details"].append(detail)
++            if text:
++                texts.append(text)
++        elif t == "message":
++            parts = [c.get("text", "") for c in (it.get("content") or [])
++                     if isinstance(c, dict) and c.get("type") in ("output_text", "text")]
++            if any(parts):
++                out.append({"type": "message", "role": "assistant",
++                            "content": [{"type": "output_text", "text": "\n".join(parts)}]})
++        elif t == "function_call":
++            out.append({"type": "function_call", "call_id": it.get("call_id"),
++                        "name": it.get("name"), "arguments": it.get("arguments", "{}")})
++    if merged is not None and texts:
++        merged["summary"] = [{"type": "summary_text", "text": "\n".join(texts)}]
++        merged["reasoning_content"] = "\n".join(texts)
++    return {"output": out, "usage": convert_usage(resp.get("usage") or {})}
++
++
++def convert_usage(u: Dict[str, Any]) -> Dict[str, Any]:
++    if not u:
++        return {}
++    u = dict(u)
++    ind = dict(u.get("input_tokens_details") or {})
++    outd = dict(u.get("output_tokens_details") or {})
++    u["input_tokens_details"] = ind
++    u["output_tokens_details"] = outd
++    u.setdefault("prompt_tokens", u.get("input_tokens", 0))
++    u.setdefault("completion_tokens", u.get("output_tokens", 0))
++    u.setdefault("prompt_tokens_details", {"cached_tokens": ind.get("cached_tokens", 0)})
++    u.setdefault("completion_tokens_details", {"reasoning_tokens": outd.get("reasoning_tokens", 0)})
++    u["reasoning_tokens"] = outd.get("reasoning_tokens", 0)
++    return u
++
++
++# ---------------------------------------------------------------------------
++# call
++# ---------------------------------------------------------------------------
++
++async def acall(api_kwargs: Dict[str, Any], chat_tools: Optional[List[Dict[str, Any]]]) -> Dict[str, Any]:
++    """POST /v1/responses; returns {"output": [...], "usage": {...}, "_raw": dict}."""
++    import openai  # same SDK litellm uses underneath
++
++    body = build_request(api_kwargs, chat_tools)
++    base = api_kwargs.get("api_base") or api_kwargs.get("base_url") or os.environ.get("OPENAI_BASE_URL")
++    key = api_kwargs.get("api_key") or os.environ.get("OPENAI_API_KEY") or "g61-dummy"
++    kw: Dict[str, Any] = {"api_key": key, "timeout": float(api_kwargs.get("timeout") or 600)}
++    if base:
++        kw["base_url"] = base
++    if api_kwargs.get("num_retries") is not None:
++        kw["max_retries"] = int(api_kwargs["num_retries"])
++    client = openai.AsyncOpenAI(**kw)
++    try:
++        resp = await client.responses.create(**body)
++    finally:
++        await client.close()
++    raw = resp.model_dump() if hasattr(resp, "model_dump") else dict(resp)
++    result = convert_output(raw)
++    result["_raw"] = raw
++    return result
++
++
++# ---------------------------------------------------------------------------
++# chat-completions-shaped wrapper for helper loops (G61 v2: general subagent)
++# ---------------------------------------------------------------------------
++
++def helper_active(model: str, kwargs: Dict[str, Any]) -> bool:
++    """Helper calls go through Responses only when they send tools (the rejected case)."""
++    return bool(kwargs.get("tools")) and active(model, kwargs)
++
++
++async def acall_chat_compat(kwargs: Dict[str, Any]) -> Any:
++    """Call /v1/responses for a litellm.acompletion-style kwargs dict and return an object
++    shaped like a litellm chat response (choices[0].message.{content,tool_calls,
++    reasoning_details}, usage dict, _hidden_params) so helper loops consume it unchanged.
++    Reasoning carry-over: reasoning_details (type openai.responses.reasoning) ride on the
++    assistant message the helper appends, and chat_to_input replays them next turn."""
++    from types import SimpleNamespace as NS
++
++    res = await acall(kwargs, kwargs.get("tools"))
++    texts: List[str] = []
++    calls: List[Any] = []
++    details: List[Dict[str, Any]] = []
++    rtext: List[str] = []
++    for o in res["output"]:
++        t = o.get("type")
++        if t == "reasoning":
++            details.extend(o.get("reasoning_details") or [])
++            if o.get("reasoning_content"):
++                rtext.append(o["reasoning_content"])
++        elif t == "message":
++            texts.extend(c.get("text", "") for c in o.get("content") or [])
++        elif t == "function_call":
++            calls.append(NS(id=o.get("call_id"), type="function",
++                            function=NS(name=o.get("name"), arguments=o.get("arguments") or "{}")))
++    msg = NS(role="assistant", content="\n".join(texts) if texts else None,
++             tool_calls=calls or None, reasoning_details=details or None,
++             reasoning_content="\n".join(rtext) if rtext else None, provider_specific_fields=None)
++    raw = res.get("_raw") or {}
++    return NS(choices=[NS(index=0, message=msg, finish_reason="tool_calls" if calls else "stop")],
++              usage=res["usage"], _hidden_params={}, model=raw.get("model"), id=raw.get("id"))
+diff --git a/ale_run/agents/ale_claw/harness/model/unified_loop.py b/ale_run/agents/ale_claw/harness/model/unified_loop.py
+index 56d4111..3209f33 100644
+--- a/ale_run/agents/ale_claw/harness/model/unified_loop.py
++++ b/ale_run/agents/ale_claw/harness/model/unified_loop.py
+@@ -629,6 +629,22 @@ class UnifiedAgentConfig(AsyncAgentConfig):
+             if not k.startswith("_") and v is not None:
+                 api_kwargs[k] = v
+ 
++        # G61 model-access adapter (ALE_G61_RESPONSES=1; shared by both arms):
++        # OpenAI reasoning model + explicit effort -> /v1/responses (chat
++        # completions rejects effort with function tools). Same input messages,
++        # same output item shapes and usage keys; otherwise falls through.
++        from . import responses_adapter as _g61
++        if _g61.active(model, api_kwargs):
++            if _on_api_start:
++                await _on_api_start(api_kwargs)
++            result = await _g61.acall(api_kwargs, chat_tools)
++            raw = result.pop("_raw", None)
++            if _on_api_end:
++                await _on_api_end(api_kwargs, raw)
++            if _on_usage:
++                await _on_usage(result["usage"])
++            return result
++
+         # Call API start hook
+         if _on_api_start:
+             await _on_api_start(api_kwargs)
+diff --git a/ale_run/agents/ale_claw/harness/subagent/subagent_session.py b/ale_run/agents/ale_claw/harness/subagent/subagent_session.py
+index e22b267..6f556c5 100644
+--- a/ale_run/agents/ale_claw/harness/subagent/subagent_session.py
++++ b/ale_run/agents/ale_claw/harness/subagent/subagent_session.py
+@@ -377,6 +377,11 @@ class GeneralSubagentSession:
+         }
+         if self._tool_schemas:
+             kwargs["tools"] = self._tool_schemas
++        # G61 model-access adapter (ALE_G61_RESPONSES=1; shared by both arms): tools + explicit
++        # effort to an OpenAI reasoning model -> /v1/responses, returned in chat-response shape.
++        from ..model import responses_adapter as _g61
++        if _g61.helper_active(resolved.model, kwargs):
++            return await _g61.acall_chat_compat(kwargs)
+         return await litellm_mod.acompletion(**kwargs)
+ 
+     # ------------------------------------------------------------------
