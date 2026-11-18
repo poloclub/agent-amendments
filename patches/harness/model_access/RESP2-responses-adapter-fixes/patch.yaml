@@ -1,0 +1,19 @@
+id: RESP2
+title: 'Responses adapter: window pin, argument size, helper headroom, timeouts'
+family: harness
+category: model_access
+status: infrastructure
+introduced: '2026-11-18'
+flags: {}
+diffs:
+  full_p4b: patch.full_p4b.diff
+  U: patch.U.diff
+depends_on:
+- RESP
+conflicts_with: []
+defect: 'Using the adapter surfaced: a reported 922K window that made the arms compact at different points;
+  tool-call arguments padded past the API''s 1 MB string limit; helper calls whose reasoning consumed
+  the token cap; and client timeouts shorter than upstream''s.'
+fix: Pin a 262,144-token window in both arms; trim only oversized arguments; add reasoning headroom to
+  helper calls; match upstream's timeout and retry only 5xx; resolve a deny-list of hosts to 0.0.0.0 in
+  the container. Applied identically to both arms.
