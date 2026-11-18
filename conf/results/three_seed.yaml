@@ -1,0 +1,5 @@
+# The three-seed target: compare literal seeds 1-3 only.
+baseline: U
+treatment: full
+seed_cap: 3
+gain_threshold: 0.03
