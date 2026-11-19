@@ -1,0 +1,14 @@
+# @package _global_
+# P+CL+B with one adopted patch switched off at a time (flags only; same tree).
+# CL3 and CL4 each share their mechanism with a checker feature; the *_gate / *_checks
+# cells remove the mechanism entirely (see conf/ablate/CL3.yaml).
+study: leave_one_out
+task: all
+defaults:
+  - override /arm: full
+hydra:
+  mode: MULTIRUN
+  sweeper:
+    params:
+      +ablate: none,P2,P3,P4,P5b,P7,P8,P9,P10,P11,CL1,CL1b,CL3,CL4,B1,B2,CL3_gate,CL4_checks
+      seed: 1

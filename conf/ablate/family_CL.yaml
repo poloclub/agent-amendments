@@ -1,0 +1,12 @@
+# @package _global_
+# Ablation: switch off the contract layer; B1/B2 ride on it, so they go too (= P on the full stack).
+# Only flags change; the tree stays the arm's stack.
+arm:
+  variant: ${arm.name}-noCL
+  env:
+    ALE_CL1: "0"
+    ALE_CL1B: "0"
+    ALE_CL3: "0"
+    ALE_CL4: "0"
+    ALE_CL3B: "0"
+    ALE_CL4B: "0"
