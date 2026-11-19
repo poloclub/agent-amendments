@@ -1,0 +1,8 @@
+# @package _global_
+# Ablation: switch off the DONE gate entirely (CL3 and B2, which rides on it).
+# Only flags change; the tree stays the arm's stack.
+arm:
+  variant: ${arm.name}-noCL3_gate
+  env:
+    ALE_CL3: "0"
+    ALE_CL3B: "0"

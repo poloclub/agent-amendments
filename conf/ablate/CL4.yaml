@@ -1,0 +1,7 @@
+# @package _global_
+# Ablation: switch off time checks. Note: B1 (ALE_CL4B) also switches the checks on, so with B1 on they still run; use ablate=CL4_checks to remove them.
+# Only flags change; the tree stays the arm's stack.
+arm:
+  variant: ${arm.name}-noCL4
+  env:
+    ALE_CL4: "0"

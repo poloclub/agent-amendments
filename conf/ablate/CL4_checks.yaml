@@ -1,0 +1,8 @@
+# @package _global_
+# Ablation: switch off the time checks entirely (CL4 and B1, which rides on them).
+# Only flags change; the tree stays the arm's stack.
+arm:
+  variant: ${arm.name}-noCL4_checks
+  env:
+    ALE_CL4: "0"
+    ALE_CL4B: "0"

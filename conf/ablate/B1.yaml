@@ -1,0 +1,7 @@
+# @package _global_
+# Ablation: switch off keep-best message at the time checks.
+# Only flags change; the tree stays the arm's stack.
+arm:
+  variant: ${arm.name}-noB1
+  env:
+    ALE_CL4B: "0"
