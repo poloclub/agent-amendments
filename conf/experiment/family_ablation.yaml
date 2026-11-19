@@ -1,0 +1,12 @@
+# @package _global_
+# P+CL+B with one family switched off at a time (flags only; same tree).
+study: family_ablation
+task: all
+defaults:
+  - override /arm: full
+hydra:
+  mode: MULTIRUN
+  sweeper:
+    params:
+      +ablate: none,family_P,family_CL,family_B
+      seed: 1,2,3

@@ -1,0 +1,8 @@
+# @package _global_
+# Ablation: switch off the checker features B1 and B2 (= the CL arm).
+# Only flags change; the tree stays the arm's stack.
+arm:
+  variant: ${arm.name}-noB
+  env:
+    ALE_CL3B: "0"
+    ALE_CL4B: "0"

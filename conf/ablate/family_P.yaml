@@ -1,0 +1,15 @@
+# @package _global_
+# Ablation: switch off every harness patch (contract layer and checker stay on).
+# Only flags change; the tree stays the arm's stack.
+arm:
+  variant: ${arm.name}-noP
+  env:
+    ALE_P2: "0"
+    ALE_P3_STRAP: "0"
+    ALE_P4: "0"
+    ALE_P5B: "0"
+    ALE_P7: "0"
+    ALE_P8: "0"
+    ALE_P9: "0"
+    ALE_P10: "0"
+    ALE_P11: "0"

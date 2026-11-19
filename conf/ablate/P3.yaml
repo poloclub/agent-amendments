@@ -1,0 +1,7 @@
+# @package _global_
+# Ablation: switch off model-server capability probe (P2 then strips reasoning_effort itself).
+# Only flags change; the tree stays the arm's stack.
+arm:
+  variant: ${arm.name}-noP3
+  env:
+    ALE_P3_STRAP: "0"

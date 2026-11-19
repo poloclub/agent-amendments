@@ -1,0 +1,7 @@
+# @package _global_
+# Ablation: switch off single-shot setup/evaluate transport.
+# Only flags change; the tree stays the arm's stack.
+arm:
+  variant: ${arm.name}-noP9
+  env:
+    ALE_P9: "0"

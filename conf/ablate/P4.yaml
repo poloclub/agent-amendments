@@ -1,0 +1,7 @@
+# @package _global_
+# Ablation: switch off exec timeout and single REST post.
+# Only flags change; the tree stays the arm's stack.
+arm:
+  variant: ${arm.name}-noP4
+  env:
+    ALE_P4: "0"

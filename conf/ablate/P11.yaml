@@ -1,0 +1,7 @@
+# @package _global_
+# Ablation: switch off LLM client timeout.
+# Only flags change; the tree stays the arm's stack.
+arm:
+  variant: ${arm.name}-noP11
+  env:
+    ALE_P11: "0"
