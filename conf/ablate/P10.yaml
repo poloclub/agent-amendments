@@ -1,0 +1,7 @@
+# @package _global_
+# Ablation: switch off OOM protection of the computer-server.
+# Only flags change; the tree stays the arm's stack.
+arm:
+  variant: ${arm.name}-noP10
+  env:
+    ALE_P10: "0"
