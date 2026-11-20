@@ -1,0 +1,7 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "ale-amend: harness, contract-layer, checker and grader amendments for Agents' Last Exam"
+authors:
+  - name: "Anonymous Authors"
+version: 0.9.0
+license: Apache-2.0
