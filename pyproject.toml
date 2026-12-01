@@ -1,10 +1,18 @@
 [project]
 name = "ale-amend"
 version = "0.9.0"
-description = "Harness, contract-layer, checker and grader amendments for Agents' Last Exam, with a Hydra-configured research runner."
+description = "The Agent Amendments: repairing exams for trustworthy evaluation of agents on Agents' Last Exam."
 readme = "README.md"
 license = { text = "Apache-2.0" }
-authors = [{ name = "Anonymous Authors" }]
+authors = [
+    { name = "Matthew Hull" },
+    { name = "Alex Greenhalgh" },
+    { name = "Jonathan Bodea" },
+    { name = "Aeree Cho" },
+    { name = "ShengYun Peng" },
+    { name = "Ali Payani" },
+    { name = "Duen Horng Chau" },
+]
 requires-python = ">=3.11"
 dependencies = [
     "hydra-core==1.3.2",

@@ -1,74 +1,69 @@
-# ale-amend
+# The Agent Amendments: Repairing Exams for Trustworthy Evaluation
 
-Amendments to the [Agents' Last Exam](https://github.com/rdi-berkeley/agents-last-exam) (ALE) harness and graders, and a research interface for running **unpatched and patched** ALE tasks side by side.
+![AmendMap](docs/images/amendmap.png)
 
-The repository holds three things:
+### The Agent Amendments locate defects at each stage of [Agents' Last Exam](https://github.com/rdi-berkeley/agents-last-exam) (task specification, environment, agent and grader) and repair them, so a score reflects the work the agent did.
 
-- **Patches**: 86 diffs against upstream commit `2e91edd` (37 harness, contract-layer and checker patches, each gated by its own flag except the routing fix and P60, which every arm carries; 44 per-task grader fixes; 5 prompt variants), grouped into five families:
-  - harness (P): transport, process control, model-server compatibility, context, sandbox, security;
-  - contract layer (CL);
-  - checker (B);
-  - grader fixes (G);
-  - labelled prompt variants (GPV).
+#### These repairs lift ALE scores more for every open-weight model than for either GPT model: Qwen3.8-27B gains 8.4 points to 67.4%, nearly matching GPT-6.1 Terra (67.8%), while the two GPT models gain about 2 points.
+---
 
-  Each patch states the defect it addresses, the fix, its flags and its evidence ([catalog](docs/patches/index.md)).
-- **A central runner**, configured with [Hydra](https://hydra.cc). One command turns an arm, model, harness, sandbox, task and seed into the exact upstream `ale_run` invocation, with a complete receipt. Arms, ablations, model sweeps and the full study are config files.
-- **The analysis pipeline**:
-  - per-run signals: compaction wipes, overflow loops, text-form tool calls, contamination, post-stop writers, patch receipts, provenance;
-  - regrading of frozen outputs with the original and amended graders;
-  - the score-validity and matched-seed rules behind the reported tables.
+### 86 amendments, each with its defect, fix, flag and evidence
 
-Upstream ALE is a git submodule pinned to `2e91edd`; patches are applied to throwaway worktrees under `build/`.
+- **Harness (P)**: transport, process control, model-server compatibility, context, sandbox and security fixes for the ALE-Claw harness.
+- **Contract layer (CL)**: restores the task's own output contract after context compaction, at DONE and near the deadline.
+- **Checker (B)**: keeps the best result at the required path and points the agent to the task's public checker.
+- **Grader fixes (G)**: 44 per-task corrections that accept the equivalent answers the public task text allows.
+- **Prompt variants (GPV)**: labelled variants that state a requirement the official prompt leaves implicit.
 
-## Quick start
+Browse the repairs in the [catalog](docs/patches/index.md). Each amendment is a diff against upstream commit `2e91edd`.
+---
+
+### One runner for unpatched and patched exams
+
+A single [Hydra](https://hydra.cc)-configured command turns an arm, model, harness, sandbox, task and seed into the exact upstream `ale_run` invocation and writes a complete receipt. Arms, ablations, model sweeps and the full study are config files.
 
 ```bash
-git clone --recursive <this repository> ale-amend
+git clone --recursive https://github.com/poloclub/agent-amendments.git
 ```
 
 ```bash
-cd ale-amend && uv sync --extra dev
-```
-
-```bash
-uv run ale-amend catalog --check
+cd agent-amendments && uv sync --extra dev
 ```
 
 ```bash
 uv run ale-amend run arm=full task=health_medicine/nhanes_confounder_sensitivity_analysis dry_run=true
 ```
 
-The dry run prints the stack, the flags, the upstream command and every file it would write. It needs no GPU, model server or task data. Downloaded as a ZIP (no submodule)? Run `uv run ale-amend setup` first.
+The dry run prints the patch stack, the flags, the upstream command and every file it would write, with no GPU, model server or task data needed. A real run also needs a [served model](docs/run/models.md), the [task data](docs/run/install.md) and Docker with the ALE v1.1 image.
 
-A real run additionally needs:
-- a served model: [docs/run/models.md](docs/run/models.md);
-- the task data: [docs/run/install.md](docs/run/install.md);
-- Docker with the ALE v1.1 image.
-
-## The study in one line each
-
-| What | Command |
+| Study | Command |
 |---|---|
-| Main study: U vs P+CL+B, all scope tasks, seeds 1-3 | `uv run ale-amend run +experiment=main_study model=qwen3_8_27b_fp8` |
-| Hosted APIs: U vs P+CL+B (P4b) | `uv run ale-amend run +experiment=hosted_api model=gpt61_terra` |
+| Unpatched vs patched, all 79 scope tasks, seeds 1-3 | `uv run ale-amend run +experiment=main_study model=qwen3_8_27b_fp8` |
+| Hosted APIs | `uv run ale-amend run +experiment=hosted_api model=gpt61_terra` |
 | Every local model, three seeds | `uv run ale-amend run +experiment=model_sweep` |
-| Leave one patch out | `uv run ale-amend run +experiment=leave_one_out model=qwen3_8_27b_fp8` |
-| One family out (P, CL, B) | `uv run ale-amend run +experiment=family_ablation model=qwen3_8_27b_fp8` |
-| Cumulative ladder U → P → CL → P+CL+B | `uv run ale-amend run +experiment=ladder model=qwen3_8_27b_fp8` |
-| Rescore frozen outputs, original vs amended graders | `uv run ale-amend regrade cases=plan.csv` |
-| Signals from run directories | `uv run ale-amend signals roots=[runs/main_study]` |
-| Paired result tables | `uv run ale-amend results roots=[runs/main_study]` |
+| Leave one amendment out | `uv run ale-amend run +experiment=leave_one_out model=qwen3_8_27b_fp8` |
+| Rescore frozen outputs with the original and amended graders | `uv run ale-amend regrade cases=plan.csv` |
+| Per-run signals and paired result tables | `uv run ale-amend signals roots=[runs/main_study]` · `uv run ale-amend results roots=[runs/main_study]` |
+---
 
-Add `dry_run=true` to any `run` command to see every planned run without executing it.
+### [Documentation](docs/README.md)
+[Install](docs/run/install.md) · [Models and checkpoints](docs/run/models.md) · [Main study](docs/run/main_study.md) · [Ablations](docs/run/ablations.md) · [Regrading](docs/run/regrade.md) · [Architecture](docs/architecture.md) · [Configuration](docs/configuration.md) · [Signals](docs/analysis/signals.md) · [Results](docs/analysis/results.md)
 
-## Documentation
+---
 
-- [Install](docs/run/install.md) · [Quick start](docs/run/quickstart.md) · [Models and checkpoints](docs/run/models.md)
-- [Main study](docs/run/main_study.md) · [Ablations](docs/run/ablations.md) · [Regrading](docs/run/regrade.md) · [Running on GPU hosts](docs/run/remote.md)
-- [Architecture](docs/architecture.md) · [Configuration](docs/configuration.md)
-- [Signals](docs/analysis/signals.md) · [Grader comparison](docs/analysis/grader_comparison.md) · [Results](docs/analysis/results.md)
-- [Patch catalog](docs/patches/index.md) · [Development history](docs/development_history.md)
+## Credits
+Led by [Matthew Hull](https://matthewdhull.github.io) and [Alex Greenhalgh](https://ahalgh.github.io/), The Agent Amendments is a result of a collaboration between the [Polo Club of Data Science](https://poloclub.github.io) at Georgia Tech and Cisco. The Agent Amendments has been created by [Matthew Hull](https://matthewdhull.github.io), [Alex Greenhalgh](https://ahalgh.github.io/), [Jonathan Bodea](https://jbodea.github.io), [Aeree Cho](https://aereeeee.github.io), [ShengYun Peng](https://shengyun-peng.github.io/), [Ali Payani](https://scholar.google.com/citations?user=9rHwD8wAAAAJ&hl=en&oi=ao) and [Duen Horng Chau](https://poloclub.github.io/polochau/).
+
+## Citation
+To learn more about The Agent Amendments, please read our arXiv preprint:
+```bibtex
+@article{hull2026agentamendments,
+    title={The Agent Amendments: Repairing Exams for Trustworthy Evaluation},
+    author={Matthew Hull and Alex Greenhalgh and Jonathan Bodea and Aeree Cho and ShengYun Peng and Ali Payani and Duen Horng Chau},
+    journal={arXiv preprint},
+    year={2026}
+}
+```
 
 ## License
-
-Apache-2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)). Upstream ALE code is Apache-2.0 and its benchmark data CC BY 4.0; both are fetched from upstream.
+Apache-2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)). Agents' Last Exam is Apache-2.0 and its benchmark data CC BY 4.0; both are fetched from upstream.

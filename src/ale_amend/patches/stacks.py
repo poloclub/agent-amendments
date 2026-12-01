@@ -10,8 +10,8 @@ previous patches produced. Stacks are declared in ``patches/stacks.yaml``:
       full: {extends: U, add: [P3, P2, ...]}
 
 A stack may extend another and append patches. Arms select a stack; inside a
-stack every patch is gated by its environment flags, so an ablation changes flags
-(``conf/ablate``) and keeps the tree.
+stack every patch is gated by its environment flags, and an ablation
+(``conf/ablate``) switches flags off.
 """
 
 from __future__ import annotations

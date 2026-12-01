@@ -2,7 +2,7 @@
 """Pre-release checks on tracked files (and optionally the git history).
 
 Flags internal paths, run and tree names, decision ids and personal e-mail
-addresses, files over 1 MB and binary files. Project-specific terms are read
+addresses, text files over 1 MB, images over 5 MB and other binary files. Project-specific terms are read
 from ``tools/release_terms.local`` (one regex per line, kept out of git).
 
     python tools/release_check.py            # working tree
@@ -29,6 +29,8 @@ PATTERNS = [
 SKIP_DIRS = {".git", ".venv", "build", "runs", "__pycache__", ".pytest_cache", "third_party"}
 SELF = {Path("tools/release_check.py")}
 MAX_BYTES = 1_000_000
+IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
+MAX_IMAGE_BYTES = 5_000_000
 
 
 def local_terms() -> list[str]:
@@ -64,6 +66,10 @@ def check_files(rx) -> list[str]:
         if not p.is_file():
             continue
         data = p.read_bytes()
+        if rel.suffix.lower() in IMAGE_EXT:
+            if len(data) > MAX_IMAGE_BYTES:
+                problems.append(f"{rel}: {len(data)} bytes (image limit {MAX_IMAGE_BYTES})")
+            continue
         if len(data) > MAX_BYTES:
             problems.append(f"{rel}: {len(data)} bytes (limit {MAX_BYTES})")
         if b"\0" in data[:8192]:

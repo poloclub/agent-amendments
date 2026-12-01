@@ -1,5 +1,6 @@
-ale-amend
-Copyright 2026 Anonymous Authors
+The Agent Amendments (ale-amend)
+Copyright 2026 Matthew Hull, Alex Greenhalgh, Jonathan Bodea, Aeree Cho, ShengYun Peng, Ali Payani, Duen Horng Chau
+Georgia Institute of Technology and Cisco
 
 This project distributes patches (unified diffs) against Agents' Last Exam
 (https://github.com/rdi-berkeley/agents-last-exam), Copyright 2026 UC Berkeley RDI

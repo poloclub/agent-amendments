@@ -1,6 +1,6 @@
 # Ablations
 
-Every patch in a stack is off unless its flag is set. An ablation therefore changes flags and keeps the tree. Ablations are files in `conf/ablate/`, added with `+ablate=<name>`.
+Every patch in a stack is off unless its flag is set, and an ablation switches flags off. Ablations are files in `conf/ablate/`, added with `+ablate=<name>`.
 
 | Experiment | Cells | Command |
 |---|---|---|
