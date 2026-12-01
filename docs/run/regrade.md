@@ -13,7 +13,7 @@ uv run ale-amend regrade cases=plan.csv archive=/var/tmp/ale-task-data-v1.1 out=
 
 Each case is rescored by two built trees:
 - `grader=original`, the full stack;
-- `grader=patched`, the `graders` stack, which adds the 44 grader patches.
+- `grader=patched`, the `graders` stack, which adds every grader fix.
 
 For each, the VM data tree is rebuilt from the task archive plus a copy of the frozen output, and the task's own `evaluate()` is called in a container of the v1.1 image with networking off.
 

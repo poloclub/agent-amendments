@@ -22,7 +22,7 @@ from ..paths import PATCHES_DIR
 STATUSES = ("adopted", "experimental", "superseded", "infrastructure")
 
 #: Allowed families (top-level directories of ``patches/``).
-FAMILIES = ("harness", "contract", "checker", "grader", "prompt")
+FAMILIES = ("harness", "contract", "checker", "grader")
 
 
 @dataclass(frozen=True)

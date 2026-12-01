@@ -8,7 +8,6 @@ Every patch in a stack is off unless its flag is set, and an ablation switches f
 | Family out | P+CL+B minus P, minus CL, minus B | `uv run ale-amend run +experiment=family_ablation model=qwen3_8_27b_fp8` |
 | Ladder | U → P → CL → P+CL+B | `uv run ale-amend run +experiment=ladder model=qwen3_8_27b_fp8` |
 | Candidates | P+CL+B vs +P14, P4b, NewArm, B3 | `uv run ale-amend run +experiment=candidates model=qwen3_8_27b_fp8` |
-| Prompt variants | official vs labelled variant | `uv run ale-amend run +experiment=prompt_variants task=<task>` |
 
 A single cell:
 

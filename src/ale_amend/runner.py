@@ -75,14 +75,11 @@ class RunSpec:
     data: TaskData
     run_dir: Path
     experiment: dict[str, Any] = field(default_factory=dict)   # extra upstream experiment keys
-    prompt: str = "official"
-    prompt_patches: list[str] = field(default_factory=list)    # labelled prompt-variant patches
 
     @property
     def run_id(self) -> str:
         slug = self.task.replace("/", "__")
-        variant = self.arm.variant if self.prompt == "official" else f"{self.arm.variant}-{self.prompt}"
-        return f"{slug}-{variant}-{self.model.name}-s{self.seed}"
+        return f"{slug}-{self.arm.variant}-{self.model.name}-s{self.seed}"
 
 
 @dataclass
@@ -122,7 +119,6 @@ class Runner:
     def plan(self, spec: RunSpec) -> RunPlan:
         stack = self.stacks.get(spec.arm.stack)
         overlays, skipped = self._adapters(spec.model, stack, spec.sandbox)
-        overlays += [p for p in spec.prompt_patches if p not in overlays]
         self._check_flags(spec.arm, stack, overlays, {**(spec.model.env or {}), **(spec.sandbox.env or {})})
         if not spec.sandbox.supports(spec.task):
             raise RunConfigError(f"{spec.task} is excluded by sandbox {spec.sandbox.name}")

@@ -10,7 +10,6 @@ defaults:
   - sandbox: docker
   - task_set: scope79
   - data: hf_pinned
-  - prompt: official
   - _self_
 
 study: adhoc            # top-level directory under paths.runs
@@ -26,9 +25,9 @@ paths:
 
 hydra:
   run:
-    dir: ${paths.runs}/${study}/${arm.variant}/${prompt.name}/${model.name}/s${seed}
+    dir: ${paths.runs}/${study}/${arm.variant}/${model.name}/s${seed}
   sweep:
     dir: ${paths.runs}/${study}
-    subdir: ${arm.variant}/${prompt.name}/${model.name}/s${seed}
+    subdir: ${arm.variant}/${model.name}/s${seed}
   job:
     chdir: false

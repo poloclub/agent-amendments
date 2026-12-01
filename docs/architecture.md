@@ -37,7 +37,7 @@ conf/ (Hydra)                    patches/                              third_par
 
 ## The runner
 
-`Runner.plan(spec)` is pure: it resolves the stack, adds model adapters whose dependencies the stack meets (skipped ones are reported), adds prompt-variant overlays, checks that every flag is read by some patch in the stack, and renders every file and the process environment. `Runner.run(spec)` then:
+`Runner.plan(spec)` is pure: it resolves the stack, adds model and sandbox adapters whose dependencies the stack meets (skipped ones are reported), checks that every flag is read by some patch in the stack, and renders every file and the process environment. `Runner.run(spec)` then:
 
 1. checks the model endpoint answers;
 2. builds the tree (cached by key) and its virtualenv;

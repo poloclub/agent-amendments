@@ -7,13 +7,12 @@
 #### These repairs lift ALE scores more for every open-weight model than for either GPT model: Qwen3.8-27B gains 8.4 points to 67.4%, nearly matching GPT-6.1 Terra (67.8%), while the two GPT models gain about 2 points.
 ---
 
-### 86 amendments, each with its defect, fix, flag and evidence
+### Amendments, each with its defect, fix, flag and evidence
 
 - **Harness (P)**: transport, process control, model-server compatibility, context, sandbox and security fixes for the ALE-Claw harness.
 - **Contract layer (CL)**: restores the task's own output contract after context compaction, at DONE and near the deadline.
 - **Checker (B)**: keeps the best result at the required path and points the agent to the task's public checker.
-- **Grader fixes (G)**: 44 per-task corrections that accept the equivalent answers the public task text allows.
-- **Prompt variants (GPV)**: labelled variants that state a requirement the official prompt leaves implicit.
+- **Grader fixes (G)**: per-task corrections that accept the equivalent answers the public task text allows.
 
 Browse the repairs in the [catalog](docs/patches/index.md). Each amendment is a diff against upstream commit `2e91edd`.
 ---
@@ -38,7 +37,7 @@ The dry run prints the patch stack, the flags, the upstream command and every fi
 
 | Study | Command |
 |---|---|
-| Unpatched vs patched, all 79 scope tasks, seeds 1-3 | `uv run ale-amend run +experiment=main_study model=qwen3_8_27b_fp8` |
+| Unpatched vs patched, all scope tasks, seeds 1-3 | `uv run ale-amend run +experiment=main_study model=qwen3_8_27b_fp8` |
 | Hosted APIs | `uv run ale-amend run +experiment=hosted_api model=gpt61_terra` |
 | Every local model, three seeds | `uv run ale-amend run +experiment=model_sweep` |
 | Leave one amendment out | `uv run ale-amend run +experiment=leave_one_out model=qwen3_8_27b_fp8` |
