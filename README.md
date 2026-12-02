@@ -1,23 +1,22 @@
-# The Agent Amendments: Repairing Exams for Trustworthy Evaluation
+## The Agent Amendments: Repairing Exams for Trustworthy Evaluation
 
 ![AmendMap](docs/images/amendmap.png)
 
-### The Agent Amendments locate defects at each stage of [Agents' Last Exam](https://github.com/rdi-berkeley/agents-last-exam) (task specification, environment, agent and grader) and repair them, so a score reflects the work the agent did.
-
-#### These repairs lift ALE scores more for every open-weight model than for either GPT model: Qwen3.8-27B gains 8.4 points to 67.4%, nearly matching GPT-6.1 Terra (67.8%), while the two GPT models gain about 2 points.
+#### The Agent Amendments locate defects at each stage of [Agents' Last Exam](https://github.com/rdi-berkeley/agents-last-exam) (task specification, environment, agent and grader) and repair them, so a score reflects the work the agent did. These repairs lift ALE scores more for every open-weight model than for either GPT model: Qwen3.8-27B gains 8.4 points to 67.4%, nearly matching GPT-6.1 Terra (67.8%), while the two GPT models gain about 2 points.
 ---
 
-### Amendments, each with its defect, fix, flag and evidence
+#### Amendments, each with its defect, fix, flag and evidence
+
 
 - **Harness (P)**: transport, process control, model-server compatibility, context, sandbox and security fixes for the ALE-Claw harness.
 - **Contract layer (CL)**: restores the task's own output contract after context compaction, at DONE and near the deadline.
 - **Checker (B)**: keeps the best result at the required path and points the agent to the task's public checker.
 - **Grader fixes (G)**: per-task corrections that accept the equivalent answers the public task text allows.
 
-Browse the repairs in the [catalog](docs/patches/index.md), and see [AmendMap rows](docs/patches/amendmap.md) for which patches repair each flaw in the figure. Each amendment is a diff against upstream commit `2e91edd`.
+#### Browse repairs in the [catalog](docs/patches/index.md), and see [AmendMap rows](docs/patches/amendmap.md) for which patches repair each flaw in the figure. Each amendment is a diff against upstream commit `2e91edd`.
 ---
 
-### One runner for unpatched and patched exams
+#### One runner for unpatched and patched exams
 
 A single [Hydra](https://hydra.cc)-configured command turns an arm, model, harness, sandbox, task and seed into the exact upstream `ale_run` invocation and writes a complete receipt. Arms, ablations, model sweeps and the full study are config files.
 
@@ -46,15 +45,15 @@ The dry run prints the patch stack, the flags, the upstream command and every fi
 | Per-run signals and paired result tables | `uv run ale-amend signals roots=[runs/main_study]` · `uv run ale-amend results roots=[runs/main_study]` |
 ---
 
-### [Documentation](docs/README.md)
+#### [Documentation](docs/README.md)
 [Install](docs/run/install.md) · [Models and checkpoints](docs/run/models.md) · [Main study](docs/run/main_study.md) · [Ablations](docs/run/ablations.md) · [Regrading](docs/run/regrade.md) · [Architecture](docs/architecture.md) · [Configuration](docs/configuration.md) · [Signals](docs/analysis/signals.md) · [Results](docs/analysis/results.md)
 
 ---
 
-## Credits
+### Credits
 Led by [Matthew Hull](https://matthewdhull.github.io) and [Alex Greenhalgh](https://ahalgh.github.io/), The Agent Amendments is a result of a collaboration between the [Polo Club of Data Science](https://poloclub.github.io) at Georgia Tech and Cisco. The Agent Amendments has been created by [Matthew Hull](https://matthewdhull.github.io), [Alex Greenhalgh](https://ahalgh.github.io/), [Jonathan Bodea](https://jbodea.github.io), [Aeree Cho](https://aereeeee.github.io), [ShengYun Peng](https://shengyun-peng.github.io/), [Ali Payani](https://scholar.google.com/citations?user=9rHwD8wAAAAJ&hl=en&oi=ao) and [Duen Horng Chau](https://poloclub.github.io/polochau/).
 
-## Citation
+### Citation
 To learn more about The Agent Amendments, please read our arXiv preprint:
 ```bibtex
 @article{hull2026agentamendments,
