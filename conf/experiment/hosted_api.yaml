@@ -1,5 +1,5 @@
 # @package _global_
-# Hosted-API models: U vs P+CL+B with the P4b transport, seeds 1-2.
+# Hosted-API models: U vs P+CL+B with the P4b transport, seeds 1-3.
 #   ale-amend run +experiment=hosted_api model=gpt61_terra
 study: hosted_api
 task: all
@@ -8,4 +8,4 @@ hydra:
   sweeper:
     params:
       arm: U,full_p4b
-      seed: 1,2
+      seed: 1,2,3

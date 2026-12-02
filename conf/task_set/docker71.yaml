@@ -1,4 +1,4 @@
-# Scope tasks inside upstream's Docker support profile (71).
+# The 71 scope tasks inside upstream's Docker support profile: the task set behind the paper's numbers.
 # Fields per task: number, short name, ALE v1.1 tracks (NT near-term, FS full-spectrum, LE last-exam).
 name: docker71
 tasks:

@@ -1,5 +1,5 @@
 # @package _global_
-# Every locally served model, U vs P+CL+B, seeds 1-3 (the three-seed target).
+# Every locally served model, U vs P+CL+B, seeds 1-3. Qwen3.8 adds seeds 4-5 via +experiment=main_study_qwen.
 study: model_sweep
 task: all
 hydra:

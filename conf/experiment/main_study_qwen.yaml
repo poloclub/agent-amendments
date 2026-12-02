@@ -1,0 +1,13 @@
+# @package _global_
+# Main study on Qwen3.8-27B: unpatched vs P+CL+B with up to five seeds per task, as recorded.
+#   ale-amend run +experiment=main_study_qwen
+study: main_study_qwen
+task: all
+defaults:
+  - override /model: qwen3_8_27b_fp8
+hydra:
+  mode: MULTIRUN
+  sweeper:
+    params:
+      arm: U,full
+      seed: 1,2,3,4,5

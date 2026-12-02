@@ -14,7 +14,7 @@
 - **Checker (B)**: keeps the best result at the required path and points the agent to the task's public checker.
 - **Grader fixes (G)**: per-task corrections that accept the equivalent answers the public task text allows.
 
-Browse the repairs in the [catalog](docs/patches/index.md). Each amendment is a diff against upstream commit `2e91edd`.
+Browse the repairs in the [catalog](docs/patches/index.md), and see [AmendMap rows](docs/patches/amendmap.md) for which patches repair each flaw in the figure. Each amendment is a diff against upstream commit `2e91edd`.
 ---
 
 ### One runner for unpatched and patched exams
@@ -37,7 +37,8 @@ The dry run prints the patch stack, the flags, the upstream command and every fi
 
 | Study | Command |
 |---|---|
-| Unpatched vs patched, all scope tasks, seeds 1-3 | `uv run ale-amend run +experiment=main_study model=qwen3_8_27b_fp8` |
+| Unpatched vs patched on the 71 Docker tasks, Qwen3.8 seeds 1-5 | `uv run ale-amend run +experiment=main_study_qwen` |
+| The same for another model, seeds 1-3 | `uv run ale-amend run +experiment=main_study model=gemma4_31b` |
 | Hosted APIs | `uv run ale-amend run +experiment=hosted_api model=gpt61_terra` |
 | Every local model, three seeds | `uv run ale-amend run +experiment=model_sweep` |
 | Leave one amendment out | `uv run ale-amend run +experiment=leave_one_out model=qwen3_8_27b_fp8` |

@@ -12,7 +12,7 @@ output files that are byte-identical to a file in the task's ``reference/`` — 
 sizes and hashes only. Reference files are hashed only when an
 output file has the same size, so the check stays cheap.
 
-A run that fetched reference material is excluded from baselines and bests (see
+A run that fetched reference material is dropped from every comparison (see
 :mod:`ale_amend.results.annotations`).
 """
 

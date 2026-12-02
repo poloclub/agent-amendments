@@ -12,7 +12,7 @@ lists runs with a label:
     applies to zeros only.
 ``contaminated``
     the run used reference material (network fetch or reference-identical output);
-    it is excluded from baselines and bests.
+    it is dropped from every comparison.
 ``traced_gain``
     a gain whose mechanism is shown in the run's evidence (the fix acted and the
     outcome followed); see :mod:`ale_amend.results.verdicts`.

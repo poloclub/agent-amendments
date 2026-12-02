@@ -1,4 +1,4 @@
-# The 79 in-scope v1.1 tasks: Linux, no LLM judge (the study scope).
+# The 79 in-scope v1.1 tasks: Linux, no LLM judge. The 71 Docker tasks (docker71.yaml) are the paper's set; the 8 QEMU tasks (qemu8.yaml) ran separately.
 # Fields per task: number, short name, ALE v1.1 tracks (NT near-term, FS full-spectrum, LE last-exam).
 name: scope79
 tasks:

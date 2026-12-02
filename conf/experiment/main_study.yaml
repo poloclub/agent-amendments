@@ -1,8 +1,9 @@
 # @package _global_
-# Main study: unpatched (U) vs patched (P+CL+B) on every scope task, seeds 1-3.
+# Main study: unpatched (U) vs patched (P+CL+B) on the 71 Docker tasks, seeds 1-3.
+# Qwen3.8 ran up to five seeds: use +experiment=main_study_qwen.
 # Pick the model on the command line:
-#   ale-amend run +experiment=main_study model=qwen3_8_27b_fp8
-# QEMU-only tasks are skipped by the Docker sandbox; run them with +experiment=qemu_tasks.
+#   ale-amend run +experiment=main_study model=gemma4_31b
+# The 8 QEMU-only tasks run separately with +experiment=qemu_tasks.
 study: main_study
 task: all
 hydra:

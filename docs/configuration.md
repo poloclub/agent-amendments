@@ -8,10 +8,10 @@ All run settings are Hydra configs under `conf/`. A run uses exactly its compose
 | `model` | `qwen3_8_27b_fp8`, `gemma4_31b`, `gemma4_26b_a4b`, `minimax_m3_1_flash`, `devstral_small_2_24b`, `gpt55_api`, `gpt61_terra` | endpoint class (`_target_`), checkpoint, serve args, harness settings, adapters |
 | `harness` | `ale_claw`, `codex` | agent harness and its shared settings |
 | `sandbox` | `docker`, `qemu` | upstream provider, image pin, excluded tasks, sandbox adapters (Q1 on QEMU) |
-| `task_set` | `scope79`, `docker71`, `qemu8` | task list (with task numbers) |
+| `task_set` | `docker71` (default, the paper's set), `qemu8`, `scope79` (both) | task list (with task numbers) |
 | `data` | `hf_pinned`, `archive` | task-data source and pins |
 | `ablate` | one file per switch-off | flags only (`+ablate=<name>`) |
-| `experiment` | `main_study`, `hosted_api`, `model_sweep`, `ladder`, `leave_one_out`, `family_ablation`, `candidates`, `network_off`, `qemu_tasks` | a full sweep (`+experiment=<name>`) |
+| `experiment` | `main_study`, `main_study_qwen`, `hosted_api`, `model_sweep`, `ladder`, `leave_one_out`, `family_ablation`, `candidates`, `network_off`, `qemu_tasks` | a full sweep (`+experiment=<name>`) |
 | `grader` | `original`, `patched` | grader stacks for `ale-amend regrade` |
 | `signals` | `default`, `compaction_only` | extractor lists for `ale-amend signals` |
 | `results` | `default`, `hosted_api`, `three_seed` | pairing and verdict rules for `ale-amend results` |

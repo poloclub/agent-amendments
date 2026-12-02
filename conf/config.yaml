@@ -8,7 +8,7 @@ defaults:
   - model: qwen3_8_27b_fp8
   - harness: ale_claw
   - sandbox: docker
-  - task_set: scope79
+  - task_set: docker71
   - data: hf_pinned
   - _self_
 
