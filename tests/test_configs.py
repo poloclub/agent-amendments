@@ -3,11 +3,14 @@ from omegaconf import OmegaConf
 
 from ale_amend.paths import CONF_DIR
 
-# Flag sets as recorded in the frozen launchers / run receipts.
-FULL = {"ALE_P2": "1", "ALE_P3_STRAP": "1", "ALE_P4": "1", "ALE_P5_VM_PREP": "0", "ALE_P5B": "1", "ALE_P6": "0",
+# Flag sets as recorded in the frozen launchers / run receipts. The recorded runs ran the CL4
+# time checks at 75% and 90% of the wall clock (ALE_CL4_EVERY_S=0); the arms now check every
+# 15 minutes, and +ablate=CL4_recorded restores the recorded flag set.
+RECORDED_FULL = {"ALE_P2": "1", "ALE_P3_STRAP": "1", "ALE_P4": "1", "ALE_P5_VM_PREP": "0", "ALE_P5B": "1", "ALE_P6": "0",
         "ALE_P7": "1", "ALE_P8": "1", "ALE_P9": "1", "ALE_P10": "1", "ALE_P11": "1", "ALE_P12": "1", "ALE_P13": "0",
         "ALE_CL1": "1", "ALE_CL1B": "1", "ALE_CL3": "1", "ALE_CL4": "1", "ALE_CL4B": "1", "ALE_CL3B": "1",
-        "ALE_CL_WALL_S": "7200"}
+        "ALE_CL_WALL_S": "7200", "ALE_CL4_EVERY_S": "0"}
+FULL = {**RECORDED_FULL, "ALE_CL4_EVERY_S": "900"}
 P_ONLY = {k: v for k, v in FULL.items() if not k.startswith("ALE_CL") and k != "ALE_P13"}
 NEWARM = {**FULL, "ALE_P15": "1", "ALE_P19": "1", "ALE_P20": "1", "ALE_CL7": "1"}
 
@@ -24,6 +27,13 @@ def test_arm_matches_recorded_flags(cfg_for, arm, expected, stack):
     cfg = cfg_for(f"arm={arm}")
     assert env(cfg) == expected
     assert cfg.arm.stack == stack
+
+
+@pytest.mark.parametrize("arm,expected", [
+    ("full", RECORDED_FULL), ("newarm", {**NEWARM, "ALE_CL4_EVERY_S": "0"}),
+])
+def test_cl4_recorded_restores_recorded_flags(cfg_for, arm, expected):
+    assert env(cfg_for(f"arm={arm}", "+ablate=CL4_recorded")) == expected
 
 
 @pytest.mark.parametrize("arm", sorted(p.stem for p in (CONF_DIR / "arm").glob("*.yaml")))

@@ -1,17 +1,19 @@
 id: CL4
-title: Time checks at 75% and 90% of the wall clock
+title: Time checks every 15 minutes
 family: contract
 category: deadline
 status: adopted
 introduced: '2026-11-04'
 flags:
   ALE_CL4: 1 = on
+  ALE_CL4_EVERY_S: seconds between time checks (default 900); 0 = the recorded checks at 75% and 90% of the wall clock
 diffs:
   default: patch.diff
 depends_on:
 - CL3
 conflicts_with: []
 defect: Runs reached the wall with required outputs never written although the work to produce them existed.
-fix: At 75% and 90% of the wall budget, if required outputs are missing or failing, list them and ask
-  the agent to write them from its existing work, with values it computed; the 90% check reports what
-  changed since 75%.
+fix: Every 15 minutes of the wall budget, if required outputs are missing or failing, list them and ask
+  the agent to write them from its existing work, with values it computed; each check reports what
+  changed since the previous one. The recorded runs checked at 75% and 90% of the wall budget
+  (ALE_CL4_EVERY_S=0).

@@ -27,6 +27,14 @@ So `+ablate=CL4` with B1 still on leaves the time checks running (keep-best mess
 
 Similarly, `+ablate=P3` leaves P2 stripping `reasoning_effort` on its own, without the capability map.
 
+## The recorded CL4 schedule
+
+The arms run the CL4 time checks every 15 minutes. The runs reported in the paper checked at 75% and 90% of the wall clock (90 and 108 minutes of a 2-hour run). To reproduce those runs exactly, add `+ablate=CL4_recorded`, which sets `ALE_CL4_EVERY_S=0`:
+
+```bash
+uv run ale-amend run +experiment=main_study_qwen +ablate=CL4_recorded
+```
+
 ## Writing a new ablation
 
 ```yaml

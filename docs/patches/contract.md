@@ -8,7 +8,7 @@ Restates the task's own output contract to the agent when the harness would othe
 | [CL1b](../../patches/contract/compaction/CL1b-spec-reattach/patch.yaml) | adopted | compaction | `ALE_CL1B` | Also re-attach the public spec files the prompt names |
 | [CL3](../../patches/contract/completion/CL3-done-gate/patch.yaml) | adopted | completion | `ALE_CL3`<br>`ALE_CL_WALL_S` | Bounded DONE gate over the prompt's named outputs |
 | [CL7](../../patches/contract/completion/CL7-rerun-stated-check/patch.yaml) | experimental | completion | `ALE_CL7`<br>`ALE_CL7_BUDGET_S`<br>`ALE_CL7_CASE_S`<br>`ALE_CL7_FOLDS`<br>`ALE_CL7_TMP` | Rerun the evaluator command the task states, and flag stale checks |
-| [CL4](../../patches/contract/deadline/CL4-time-checks/patch.yaml) | adopted | deadline | `ALE_CL4` | Time checks at 75% and 90% of the wall clock |
+| [CL4](../../patches/contract/deadline/CL4-time-checks/patch.yaml) | adopted | deadline | `ALE_CL4`<br>`ALE_CL4_EVERY_S` | Time checks every 15 minutes |
 
 ## CL1: Re-attach the task prompt after every compaction
 
@@ -54,14 +54,14 @@ Restates the task's own output contract to the agent when the harness would othe
 
 **Depends on.** CL3, CL4, CL1b
 
-## CL4: Time checks at 75% and 90% of the wall clock
+## CL4: Time checks every 15 minutes
 
 *adopted; introduced 2026-11-04; contract/deadline*
 
 **Defect.** Runs reached the wall with required outputs never written although the work to produce them existed.
 
-**Fix.** At 75% and 90% of the wall budget, if required outputs are missing or failing, list them and ask the agent to write them from its existing work, with values it computed; the 90% check reports what changed since 75%.
+**Fix.** Every 15 minutes of the wall budget, if required outputs are missing or failing, list them and ask the agent to write them from its existing work, with values it computed; each check reports what changed since the previous one. The recorded runs checked at 75% and 90% of the wall budget (ALE_CL4_EVERY_S=0).
 
-**Flags.** `ALE_CL4`: 1 = on
+**Flags.** `ALE_CL4`: 1 = on; `ALE_CL4_EVERY_S`: seconds between time checks (default 900); 0 = the recorded checks at 75% and 90% of the wall clock
 
 **Depends on.** CL3

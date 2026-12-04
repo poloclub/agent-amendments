@@ -40,7 +40,7 @@ The grader fixes are listed by task in the [grader catalog](grader.md).
 - P15 (E2) and P20 (A3) in `newarm`
 - P17, P17b, P17f and P17x (E1, E3, S3) in `netoff`
 
-**A1 timing.** CL4 runs the periodic output check at 75% and 90% of the wall clock, which is 90 and 108 minutes into a 2-hour run.
+**A1 timing.** CL4 runs the periodic output check every 15 minutes (`ALE_CL4_EVERY_S=900`), at 15, 30, … 105 minutes of a 2-hour run. The runs reported in the paper checked at 75% and 90% of the wall clock (90 and 108 minutes); `+ablate=CL4_recorded` restores that schedule.
 
 **The paper's "B" family.** The paper describes B as a periodic self-check of requirements. In the repository the periodic check is CL4, and the checker family adds keep-best (B1) and the public-checker pointer (B2) at CL4's checks and CL3's DONE gate. B3 and repair mode are experimental and outside the patched arm.
 

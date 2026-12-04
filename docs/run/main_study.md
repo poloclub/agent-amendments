@@ -58,4 +58,4 @@ The QEMU sandbox adds the Q1 reference-staging fix in every arm. The recorded un
 
 Every run uses `wall_time_s=7200`, a 2-hour limit. The value goes into the upstream experiment yaml, where it overrides each task card's own `vm.timeout`. Six scope task cards allow more: #24 and #136 (4 h), #51 and #80 (5 h), and #74 and #131 (8 h). Of these, #80 is a QEMU task. The recorded runs of these tasks also ended at about 2 hours (at most 7,245 s), so they ran under the same 2-hour limit as the rest, and the configs reproduce that.
 
-The contract layer's time checks read the same value (`ALE_CL_WALL_S`), and the runner refuses a run where the two differ.
+The contract layer's time checks read the same value (`ALE_CL_WALL_S`), and the runner refuses a run where the two differ. CL4 checks every 15 minutes, at 15, 30, … 105 minutes. The runs reported in the paper checked at 90 and 108 minutes (75% and 90%); add `+ablate=CL4_recorded` to reproduce them exactly ([ablations](ablations.md)).

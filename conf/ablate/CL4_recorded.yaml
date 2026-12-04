@@ -1,0 +1,8 @@
+# @package _global_
+# The CL4 time checks as recorded in the study runs: at 75% and 90% of the wall clock
+# (90 and 108 minutes of a 2-hour run) in place of every 15 minutes.
+# Only flags change; the tree stays the arm's stack.
+arm:
+  variant: ${arm.name}-CL4_recorded
+  env:
+    ALE_CL4_EVERY_S: "0"

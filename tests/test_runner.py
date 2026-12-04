@@ -18,7 +18,7 @@ def test_full_flags_txt_is_the_recorded_set(cfg_for, tmp_path):
     lines = dict(l.split("=", 1) for l in plan.files["flags.txt"].splitlines())
     caps = lines.pop("ALE_STRAP_CAPS")
     assert caps.endswith("capabilities.json") and str(spec.run_dir) in caps
-    assert lines["ALE_CL_WALL_S"] == "7200" and lines["ALE_P13"] == "0" and len(lines) == 20
+    assert lines["ALE_CL_WALL_S"] == "7200" and lines["ALE_P13"] == "0" and len(lines) == 21
 
 
 def test_seed_goes_per_request(cfg_for, tmp_path):

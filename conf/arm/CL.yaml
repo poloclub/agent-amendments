@@ -1,5 +1,5 @@
 # CL: P plus the contract layer (prompt re-attached after compaction, DONE gate,
-# 75%/90% time checks). Runs on the full stack with the checker features off.
+# time checks every 15 minutes). Runs on the full stack with the checker features off.
 defaults:
   - P
   - _self_
@@ -12,5 +12,6 @@ env:
   ALE_CL1: "1"        # re-attach the task prompt (TASK.md) in every post-compaction refresh
   ALE_CL1B: "1"       # also re-attach the public spec files the prompt names (12 KB each)
   ALE_CL3: "1"        # DONE gate: required outputs exist, are non-empty, parse; at most 2 rejections
-  ALE_CL4: "1"        # time checks at 75% and 90% of the wall clock
+  ALE_CL4: "1"        # time checks for missing or failing required outputs
+  ALE_CL4_EVERY_S: "900"  # every 15 minutes; "0" = the recorded checks at 75% and 90% (+ablate=CL4_recorded)
   ALE_CL_WALL_S: "7200"
