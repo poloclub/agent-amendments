@@ -3,7 +3,7 @@ name = "ale-amend"
 version = "0.9.0"
 description = "The Agent Amendments: repairing exams for trustworthy evaluation of agents on Agents' Last Exam."
 readme = "README.md"
-license = { text = "Apache-2.0" }
+license = { text = "MIT" }
 authors = [
     { name = "Matthew Hull" },
     { name = "Alex Greenhalgh" },

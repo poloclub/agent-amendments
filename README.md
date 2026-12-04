@@ -78,4 +78,4 @@ To learn more about The Agent Amendments, please read our [arXiv preprint](https
 
 ## License
 
-Apache-2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)). Agents' Last Exam is Apache-2.0 and its benchmark data CC BY 4.0; both are fetched from upstream.
+The Agent Amendments is released under the [MIT License](LICENSE). The patches modify [Agents' Last Exam](https://github.com/rdi-berkeley/agents-last-exam), whose code is licensed under [Apache-2.0](https://github.com/rdi-berkeley/agents-last-exam/blob/main/LICENSE) and whose benchmark data is licensed under [CC BY 4.0](https://github.com/rdi-berkeley/agents-last-exam/blob/main/LICENSE-DATA). Both are fetched at install time; upstream lines carried in the diffs remain under Apache-2.0, and [NOTICE](NOTICE) records the attribution.

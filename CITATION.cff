@@ -24,7 +24,7 @@ authors:
     given-names: "Duen Horng"
     affiliation: "Georgia Institute of Technology"
 version: 0.9.0
-license: Apache-2.0
+license: MIT
 repository-code: "https://github.com/poloclub/agent-amendments"
 preferred-citation:
   type: article
