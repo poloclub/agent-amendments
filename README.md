@@ -65,13 +65,13 @@ Led by [Matthew Hull](https://matthewdhull.github.io) and [Alex Greenhalgh](http
 
 ## Citation
 
-To learn more about The Agent Amendments, please read our arXiv preprint:
+To learn more about The Agent Amendments, please read our [arXiv preprint](https://arxiv.org/abs/2612.04609):
 ```bibtex
 @article{hull2026agentamendments,
     title={The Agent Amendments: Repairing Exams for Trustworthy Evaluation},
     author={Matthew Hull and Alex Greenhalgh and Jonathan Bodea and Aeree Cho
             and ShengYun Peng and Ali Payani and Duen Horng Chau},
-    journal={arXiv preprint},
+    journal={arXiv preprint arXiv:2612.04609},
     year={2026}
 }
 ```

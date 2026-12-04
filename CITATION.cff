@@ -45,4 +45,8 @@ preferred-citation:
     - family-names: "Chau"
       given-names: "Duen Horng"
   year: 2026
-  journal: "arXiv preprint"
+  journal: "arXiv preprint arXiv:2612.04609"
+  identifiers:
+    - type: other
+      value: "arXiv:2612.04609"
+  url: "https://arxiv.org/abs/2612.04609"
