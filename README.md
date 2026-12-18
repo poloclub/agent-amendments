@@ -5,6 +5,9 @@
 
 The Agent Amendments audit the entire task pipeline of [Agents' Last Exam](https://github.com/rdi-berkeley/agents-last-exam) (task specification, environment, agent and grader) and amend flawed components, holding the exam to the standards of a fair hearing. By separating what the model can do from what the test environment got wrong, the amendments restore trust in measured model capabilities.
 
+<p align="center"><a href="https://youtu.be/L2w6IgbBPG0"><img src="https://img.youtube.com/vi/L2w6IgbBPG0/maxresdefault.jpg" alt="Video: The Agent Amendments: Repairing exams for trustworthy evaluation" width="560"></a></p>
+<p align="center"><a href="https://youtu.be/L2w6IgbBPG0"><strong>▶ Watch the video</strong></a></p>
+
 ## Amendments
 
 <p align="center"><img src="docs/images/amendmap.png" alt="AmendMap: flaws located by pipeline stage"></p>
